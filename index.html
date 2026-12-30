@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>HoopCoach — Dribble Tracker (Prototype)</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header>
+    <h1>🏀 HoopCoach <span class="badge">PWA v0</span></h1>
+    <nav>
+      <button class="tab active" data-tab="train">Train</button>
+      <button class="tab" data-tab="results">Results</button>
+      <button class="tab" data-tab="history">History</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-train" class="panel">
+      <div class="controls">
+        <select id="drill" aria-label="Drill">
+          <option value="free">Free Dribble</option>
+          <option value="right">Right Hand</option>
+          <option value="left">Left Hand</option>
+          <option value="crossover">Crossovers</option>
+        </select>
+        <select id="duration" aria-label="Duration">
+          <option value="30">30s</option>
+          <option value="60">60s</option>
+          <option value="0">Free</option>
+        </select>
+        <select id="mode" aria-label="Tracking Mode">
+          <option value="hybrid">Hybrid (AI + Color)</option>
+          <option value="ai">AI Only</option>
+          <option value="color">Color Only (Old Devices)</option>
+        </select>
+        <select id="poseEvery" aria-label="Pose Rate">
+          <option value="1">Pose: Every frame</option>
+          <option value="2">Pose: Every 2nd (faster)</option>
+          <option value="0">Pose: Off (fastest)</option>
+        </select>
+      </div>
+
+      <div class="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="hud">
+          <div><span id="hudCount">0</span><small>DRIBBLES</small></div>
+          <div><span id="hudL">0</span>/<span id="hudR">0</span><small>L / R</small></div>
+          <div><span id="hudTime">30s</span><small>TIME</small></div>
+          <div><span id="hudFps">0 fps</span><small>SPEED</small></div>
+        </div>
+      </div>
+
+      <p id="status" class="status">Ready. Tap Start Camera, prop phone ~6–8 ft away showing full body + floor.</p>
+
+      <div class="actions">
+        <button id="btnStart" class="btn">Start Camera</button>
+        <button id="btnFlip" class="btn">Flip</button>
+        <button id="btnRecord" class="btn primary" disabled>Start Drill</button>
+        <label class="btn file-btn">Test Video<input id="videoFile" type="file" accept="video/*" hidden /></label>
+      </div>
+    </section>
+
+    <section id="tab-results" class="panel hidden">
+      <div id="resultsBody"><p class="muted">Complete a drill to see stats, coaching feedback, and JSON export.</p></div>
+    </section>
+
+    <section id="tab-history" class="panel hidden">
+      <div id="historyList"></div>
+    </section>
+  </main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

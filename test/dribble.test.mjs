@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { DribbleAnalyzer, LM } from '../js/dribble.js';
+import { buildFeedback } from '../js/feedback.js';
+
+function makePose({ kneeAngleStraight = false, hipY = 0.55, ankleY = 0.85, handX = 0.42 } = {}) {
+  const lm = Array(33).fill(null);
+  lm[LM.NOSE] = { x: 0.5, y: 0.25, visibility: 0.9 };
+  lm[LM.L_EAR] = { x: 0.48, y: 0.24, visibility: 0.9 };
+  lm[LM.R_EAR] = { x: 0.52, y: 0.24, visibility: 0.9 };
+  lm[LM.L_SH] = { x: 0.44, y: 0.35, visibility: 0.9 };
+  lm[LM.R_SH] = { x: 0.56, y: 0.35, visibility: 0.9 };
+  lm[LM.L_WR] = { x: handX, y: 0.56, visibility: 0.9 };
+  lm[LM.L_IDX] = { x: handX, y: 0.58, visibility: 0.9 };
+  lm[LM.R_WR] = { x: 0.60, y: 0.52, visibility: 0.9 };
+  lm[LM.R_IDX] = { x: 0.60, y: 0.54, visibility: 0.9 };
+  lm[LM.L_HIP] = { x: 0.46, y: hipY, visibility: 0.9 };
+  lm[LM.R_HIP] = { x: 0.54, y: hipY, visibility: 0.9 };
+  // bent knees vs straight legs
+  const kx = kneeAngleStraight ? 0 : 0.05;
+  lm[LM.L_KNEE] = { x: 0.46 - kx, y: (hipY + ankleY) / 2, visibility: 0.9 };
+  lm[LM.R_KNEE] = { x: 0.54 + kx, y: (hipY + ankleY) / 2, visibility: 0.9 };
+  lm[LM.L_ANK] = { x: 0.46, y: ankleY, visibility: 0.9 };
+  lm[LM.R_ANK] = { x: 0.54, y: ankleY, visibility: 0.9 };
+  return lm;
+}
+
+// 1. Simulate 10 left-hand dribbles at ~2 dribbles/sec
+{
+  const a = new DribbleAnalyzer({ aspect: 16 / 9, drill: 'left' });
+  const pose = makePose({ handX: 0.40 });
+  for (let i = 0; i < 150; i++) {
+    const t = i * 33; // 30fps, 5s total
+    // 2 Hz bounce between y=0.58 (apex, near waist) and y=0.84 (floor)
+    const y = 0.71 - 0.13 * Math.cos((2 * Math.PI * t) / 500);
+    a.push({ t, ball: { x: 0.40, y, r: 0.04 }, pose });
+  }
+  const s = a.summarize(5000);
+  assert.ok(s.dribbles >= 9 && s.dribbles <= 10, `expected 9-10 dribbles, got ${s.dribbles}`);
+  assert.equal(s.left.count, s.dribbles);
+  assert.equal(s.right.count, 0);
+  assert.ok(s.avgHeight < 1.1, `expected height < 1.1, got ${s.avgHeight}`);
+  assert.equal(s.ballCoverage, 100);
+  const fb = buildFeedback(s, 'left');
+  assert.ok(fb.some((f) => f.level === 'good' && f.title.includes('height')));
+}
+
+// 2. Crossover drill should detect hand switches
+{
+  const a = new DribbleAnalyzer({ aspect: 16 / 9, drill: 'crossover' });
+  const pose = makePose({ handX: 0.40 });
+  for (let i = 0; i < 180; i++) {
+    const t = i * 33;
+    const cycle = Math.floor(t / 500);
+    const x = cycle % 2 === 0 ? 0.40 : 0.60;
+    const y = 0.71 - 0.13 * Math.cos((2 * Math.PI * t) / 500);
+    a.push({ t, ball: { x, y, r: 0.04 }, pose });
+  }
+  const s = a.summarize(6000);
+  assert.ok(s.crossovers >= 7, `expected >= 7 crossovers, got ${s.crossovers}`);
+}
+
+// 3. Low ball coverage warning
+{
+  const a = new DribbleAnalyzer({ aspect: 16 / 9, drill: 'free' });
+  for (let i = 0; i < 20; i++) a.push({ t: i * 33, ball: null, pose: null });
+  const s = a.summarize(1000);
+  const fb = buildFeedback(s, 'free');
+  assert.ok(fb.some((f) => f.level === 'warn'));
+}
+
+console.log('All dribble & feedback unit tests passed!');
