@@ -1,7 +1,7 @@
-// Wraps MediaPipe pose + object detection and the colour tracker into one
-// "give me the ball and the body for this frame" call.
+// Wraps MediaPipe pose + fast motion/colour ball tracker (and optional AI ball detector).
 import { FilesetResolver, PoseLandmarker, ObjectDetector } from '../vendor/mediapipe/vision_bundle.mjs';
 import { ColorTracker } from './colorTracker.js';
+import { LM } from './dribble.js';
 
 const WASM = new URL('../vendor/mediapipe/wasm', import.meta.url).href;
 const POSE_MODEL = new URL('../models/pose_landmarker_lite.task', import.meta.url).href;
@@ -28,8 +28,8 @@ async function create(Cls, label, opts, log) {
 }
 
 export class Tracker {
-  /** mode: 'hybrid' | 'ai' | 'color' */
-  constructor({ mode = 'hybrid', poseEvery = 1, log = () => {} } = {}) {
+  /** mode: 'fast' (Pose + Motion/Color, recommended) | 'hybrid' | 'color' (no AI) */
+  constructor({ mode = 'fast', poseEvery = 2, log = () => {} } = {}) {
     this.mode = mode;
     this.poseEvery = poseEvery;
     this.log = log;
@@ -42,27 +42,28 @@ export class Tracker {
   }
 
   async init() {
-    try {
-      const p = await create(PoseLandmarker, 'Pose', {
-        baseOptions: { modelAssetPath: POSE_MODEL },
-        runningMode: 'VIDEO', numPoses: 1,
-        minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
-      }, this.log);
-      this.pose = p.task; this.delegates.pose = p.delegate;
-    } catch (e) {
-      this.log('Pose model unavailable on this device; continuing without body tracking.');
-    }
     if (this.mode !== 'color') {
+      try {
+        const p = await create(PoseLandmarker, 'Pose', {
+          baseOptions: { modelAssetPath: POSE_MODEL },
+          runningMode: 'VIDEO', numPoses: 1,
+          minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+        }, this.log);
+        this.pose = p.task; this.delegates.pose = p.delegate;
+      } catch (e) {
+        this.log('Pose model unavailable on this device; continuing without body tracking.');
+      }
+    }
+    if (this.mode === 'hybrid') {
       try {
         const d = await create(ObjectDetector, 'Ball AI', {
           baseOptions: { modelAssetPath: BALL_MODEL },
-          runningMode: 'VIDEO', scoreThreshold: 0.2, maxResults: 5,
+          runningMode: 'VIDEO', scoreThreshold: 0.25, maxResults: 3,
           categoryAllowlist: ['sports ball'],
         }, this.log);
         this.det = d.task; this.delegates.ball = d.delegate;
       } catch (e) {
-        this.log('Ball AI unavailable on this device; falling back to colour tracking.');
-        this.mode = 'color';
+        this.log('Ball AI unavailable; using motion + colour tracking.');
       }
     }
   }
@@ -78,7 +79,7 @@ export class Tracker {
         r: Math.max(bb.width, bb.height) / 2 / vw,
         score: sc,
       };
-      // prefer detections close to where the ball was last frame
+      if (b.r > 0.16) continue;
       let s = sc;
       if (this.lastBall) s -= 1.5 * Math.hypot(b.x - this.lastBall.x, b.y - this.lastBall.y);
       if (s > bestScore) { bestScore = s; best = b; }
@@ -89,37 +90,36 @@ export class Tracker {
   /**
    * @param {HTMLVideoElement} video
    * @param {number} tsMs  strictly increasing timestamp for MediaPipe
-   * @returns {{ball:object|null, pose:Array|null, src:string|null}}
    */
   process(video, tsMs) {
     const vw = video.videoWidth, vh = video.videoHeight;
     this.frameNo++;
+
+    // Run pose first (at poseEvery cadence) so wrist positions can guide ball search
+    let pose = this.lastPose;
+    if (this.pose && this.poseEvery > 0 && this.frameNo % this.poseEvery === 0) {
+      const r = this.pose.detectForVideo(video, tsMs);
+      pose = r.landmarks && r.landmarks[0] ? r.landmarks[0] : null;
+      this.lastPose = pose;
+    }
+
+    const wrists = pose ? [pose[LM.L_WR], pose[LM.R_WR]].filter((p) => p && (p.visibility ?? 1) >= 0.4) : [];
     let ball = null, src = null;
 
-    if (this.det && this.mode !== 'color') {
-      const r = this.det.detectForVideo(video, tsMs);
+    if (this.det && this.mode === 'hybrid' && !this.color.locked) {
+      const r = this.det.detectForVideo(video, tsMs + 0.5);
       ball = this._pickBall(r.detections, vw, vh);
       if (ball) {
         src = 'ai';
-        // keep colour model in sync with the real ball for gap filling
-        if (this.mode === 'hybrid' && ball.score > 0.4 && this.frameNo % 5 === 0) {
-          this.color.sampleAt(video, vw, vh, ball.x, ball.y, ball.r * 0.5);
-        }
-        if (this.mode === 'hybrid') this.color.last = ball;
+        if (ball.score > 0.45) this.color.sampleAt(video, vw, vh, ball.x, ball.y, ball.r * 0.5);
       }
     }
-    if (!ball && (this.mode === 'color' || (this.mode === 'hybrid' && this.lastBall))) {
-      ball = this.color.detect(video, vw, vh);
+    if (!ball) {
+      ball = this.color.detect(video, vw, vh, { wrists });
       if (ball) src = 'color';
     }
     this.lastBall = ball;
 
-    let pose = this.lastPose;
-    if (this.pose && this.poseEvery > 0 && this.frameNo % this.poseEvery === 0) {
-      const r = this.pose.detectForVideo(video, tsMs + 0.5);
-      pose = r.landmarks && r.landmarks[0] ? r.landmarks[0] : null;
-      this.lastPose = pose;
-    }
     return { ball, pose, src };
   }
 }

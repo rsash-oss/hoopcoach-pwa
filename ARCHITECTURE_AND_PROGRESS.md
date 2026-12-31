@@ -1,7 +1,7 @@
 # HoopCoach — Architecture, Current Status & Roadmap
 
 **Repository:** `hoopcoach-pwa`  
-**Current Phase:** Phase 1 Complete (Dribble Tracking Prototype v0)  
+**Current Phase:** Phase 1 Complete (Dribble Tracking Prototype v0.2 — Real-Device Speed & Ball Fix)  
 **Cost:** \$0 (100% client-side in the browser, self-hosted models, IndexedDB local storage, GitHub Pages hosting)
 
 > [!IMPORTANT]

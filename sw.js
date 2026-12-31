@@ -1,4 +1,4 @@
-const CACHE = 'hoopcoach-v1';
+const CACHE = 'hoopcoach-v2';
 const ASSETS = [
   './',
   './index.html',
