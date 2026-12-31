@@ -67,10 +67,36 @@ export function buildFeedback(s, drill = 'free', age = 10, prevBest = null) {
     }
   }
 
-  if (drill === 'right' && L.count > R.count * 0.25)
+  if ((drill === 'right' || drill === 'v_right') && L.count > R.count * 0.25)
     out.push({ level: 'tip', title: 'Left hand snuck in!', detail: `Try keeping all bounces on your right hand (${R.count} right / ${L.count} left).` });
-  if (drill === 'left' && R.count > L.count * 0.25)
+  if ((drill === 'left' || drill === 'v_left') && R.count > L.count * 0.25)
     out.push({ level: 'tip', title: 'Right hand snuck in!', detail: `Try keeping all bounces on your left hand (${L.count} left / ${R.count} right).` });
+
+  if ((drill === 'v_right' || drill === 'v_left' || drill === 'in_out') && (s.moves?.v_dribble || 0) < 3) {
+    out.push({ level: 'tip', title: 'Make the side-to-side fake wider!', detail: 'Push the ball further toward the middle of your body before pulling it back.' });
+  }
+  if (drill === 'two_cross') {
+    const c = s.combos?.twoCross || 0;
+    out.push({
+      level: c >= 3 ? 'good' : 'tip',
+      title: c >= 3 ? `${c} clean 1-2-CROSS combos!` : 'Work on the 1-2-CROSS rhythm',
+      detail: 'Count "Pound, Pound, Cross!" so every 3rd bounce switches hands.',
+    });
+  }
+  if (drill === 'inout_cross') {
+    const c = s.combos?.inoutCross || 0;
+    out.push({
+      level: c >= 3 ? 'good' : 'tip',
+      title: c >= 3 ? `${c} In-Out → Cross combos!` : 'Chain the fake right into the cross',
+      detail: 'Fake toward the middle first, then immediately snap the crossover!',
+    });
+  }
+  if (drill === 'btl' && (s.moves?.between_legs || 0) < 3) {
+    out.push({ level: 'tip', title: 'Snap it between your ankles', detail: 'Widen your stance a little and pound the ball right between your feet.' });
+  }
+  if (drill === 'speed' && s.perSec >= 3.0) {
+    out.push({ level: 'good', title: `Blazing hands (${s.perSec}/sec)!`, detail: 'Great max-speed effort!' });
+  }
 
   if (s.rhythmCV != null) {
     if (s.rhythmCV > N.maxRhythmCV)

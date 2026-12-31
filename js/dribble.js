@@ -210,11 +210,16 @@ export class DribbleAnalyzer {
     const side = b ? (pt.x < b.midX ? 'imgL' : 'imgR') : null;
     const crossover = !!(prev && prev.hand && apex.hand && prev.hand !== apex.hand);
     const crossedMidline = !!(prev && prev.side && side && prev.side !== side);
+    const latDx = prev ? Math.abs(pt.x - prev.bounceX) : 0;
+    const latThresh = b?.shoulderW ? Math.max(0.05, 0.32 * b.shoulderW / this.aspect) : 0.06;
+
     let move = 'pound';
     if (crossover || crossedMidline) {
       const betweenAnk = b && b.ankLX != null && b.ankRX != null &&
         pt.x >= Math.min(b.ankLX, b.ankRX) && pt.x <= Math.max(b.ankLX, b.ankRX);
       move = betweenAnk ? 'between_legs' : 'crossover';
+    } else if (latDx >= latThresh) {
+      move = 'v_dribble'; // covers V-dribble & In-and-Out lateral fake
     }
 
     const d = {
@@ -275,9 +280,19 @@ export class DribbleAnalyzer {
 
     const moves = {
       pound: ds.filter((d) => d.move === 'pound').length,
+      v_dribble: ds.filter((d) => d.move === 'v_dribble').length,
       crossover: ds.filter((d) => d.move === 'crossover').length,
       between_legs: ds.filter((d) => d.move === 'between_legs').length,
     };
+
+    // Combo sequence counts
+    let twoCrossCombos = 0, inoutCrossCombos = 0;
+    for (let i = 2; i < ds.length; i++) {
+      if (ds[i].move === 'crossover' && ds[i - 1].move === 'pound' && ds[i - 2].move === 'pound') twoCrossCombos++;
+    }
+    for (let i = 1; i < ds.length; i++) {
+      if (ds[i].move === 'crossover' && ds[i - 1].move === 'v_dribble') inoutCrossCombos++;
+    }
 
     return {
       durationSec: +(dur / 1000).toFixed(1),
@@ -288,6 +303,7 @@ export class DribbleAnalyzer {
       unknownHand: ds.filter((d) => !d.hand).length,
       crossovers: ds.filter((d) => d.crossover).length,
       moves,
+      combos: { twoCross: twoCrossCombos, inoutCross: inoutCrossCombos },
       avgHeight: hr.length ? +avg(hr).toFixed(2) : null,
       avgHeightCm: hCm.length ? Math.round(avg(hCm)) : null,
       avgSpeedMps: spd.length ? +avg(spd).toFixed(2) : null,

@@ -1,5 +1,8 @@
 import { DribbleAnalyzer, KEEP_LANDMARKS, BALL_SIZES } from './dribble.js';
 import { buildFeedback } from './feedback.js';
+import { DRILLS, getDrill } from './drills.js';
+import { DemoAnimator } from './demoAnimator.js';
+import { buildPlayerReport } from './report.js';
 import { Tracker } from './tracker.js';
 import { chime, speak } from './audio.js';
 import {
@@ -12,6 +15,7 @@ const video = $('video');
 const overlay = $('overlay');
 const stage = $('stage');
 const ctx = overlay.getContext('2d');
+const demoAnim = new DemoAnimator($('demoCanvas'), $('demoCaption'));
 
 let profiles = [];
 let activeProfile = null;
@@ -56,11 +60,8 @@ $('btnInstall').addEventListener('click', async () => {
 });
 if (!isStandalone) {
   const ua = navigator.userAgent || '';
-  if (/iPad|iPhone|iPod/.test(ua)) {
-    showInstallTip('iPad/iPhone: tap Share ↑ then "Add to Home Screen" to install HoopCoach.');
-  } else if (!!navigator.brave || /Brave/i.test(ua)) {
-    showInstallTip('Tip: Brave Android hides full-screen PWA install. Use Google Chrome → Menu → "Install app" for the best experience.');
-  }
+  if (/iPad|iPhone|iPod/.test(ua)) showInstallTip('iPad/iPhone: tap Share ↑ then "Add to Home Screen" to install HoopCoach.');
+  else if (!!navigator.brave || /Brave/i.test(ua)) showInstallTip('Tip: Brave Android hides standalone PWA install. Use Google Chrome → Menu → "Install app".');
 }
 function showInstallTip(msg) {
   const el = $('installTip');
@@ -73,7 +74,7 @@ function showInstallTip(msg) {
 function showScreen(name) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('hidden', p.id !== `screen-${name}`));
-  if (name === 'progress') renderHistory();
+  if (name === 'progress') renderProgressScreen();
 }
 document.querySelectorAll('.nav-btn').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.screen)));
 
@@ -85,19 +86,15 @@ async function loadProfiles() {
   renderProfiles();
   updateActivePill();
 }
-
 function updateActivePill() {
   const el = $('activePlayerPill');
-  if (!activeProfile) { el.textContent = 'Pick or add a player'; return; }
-  el.textContent = `${activeProfile.avatar} ${activeProfile.name} (Age ${activeProfile.age}) · Size ${activeProfile.ballSize}`;
+  el.textContent = activeProfile
+    ? `${activeProfile.avatar} ${activeProfile.name} (Age ${activeProfile.age}) · Size ${activeProfile.ballSize}`
+    : 'Pick or add a player';
 }
-
 function renderProfiles() {
   const el = $('profileList');
-  if (!profiles.length) {
-    el.innerHTML = '<p class="muted">No players yet — add your first player below!</p>';
-    return;
-  }
+  if (!profiles.length) { el.innerHTML = '<p class="muted">No players yet — add your first player below!</p>'; return; }
   el.innerHTML = profiles.map((p) => `
     <div class="profile-card ${activeProfile?.id === p.id ? 'active' : ''}" data-id="${p.id}">
       <button type="button" class="pdel" title="Remove">✕</button>
@@ -110,55 +107,93 @@ function renderProfiles() {
     if (e.target.classList.contains('pdel')) return;
     activeProfile = profiles.find((p) => p.id === +c.dataset.id);
     localStorage.setItem('hoopcoach_active_profile', activeProfile.id);
-    renderProfiles();
-    updateActivePill();
-    showScreen('play');
+    renderProfiles(); updateActivePill(); showScreen('play');
   }));
   el.querySelectorAll('.pdel').forEach((b) => b.addEventListener('click', async (e) => {
     e.stopPropagation();
-    const id = +e.target.closest('.profile-card').dataset.id;
-    await deleteProfile(id);
+    await deleteProfile(+e.target.closest('.profile-card').dataset.id);
     await loadProfiles();
   }));
 }
-
 document.querySelectorAll('#avatarPicker .av').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('#avatarPicker .av').forEach((x) => x.classList.remove('active'));
-  b.classList.add('active');
-  selectedAvatar = b.dataset.av;
+  b.classList.add('active'); selectedAvatar = b.dataset.av;
 }));
-
 $('profileForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const p = {
-    id: Date.now(),
-    createdAt: Date.now(),
-    name: $('pName').value.trim(),
-    avatar: selectedAvatar,
-    age: +$('pAge').value || 10,
-    ballSize: +$('pBallSize').value || 5,
-    height: $('pHeight').value.trim(),
-    weight: $('pWeight').value.trim(),
+    id: Date.now(), createdAt: Date.now(),
+    name: $('pName').value.trim(), avatar: selectedAvatar,
+    age: +$('pAge').value || 10, ballSize: +$('pBallSize').value || 5,
+    height: $('pHeight').value.trim(), weight: $('pWeight').value.trim(),
   };
   await saveProfile(p);
   localStorage.setItem('hoopcoach_active_profile', p.id);
   $('profileForm').reset();
-  await loadProfiles();
-  showScreen('play');
+  await loadProfiles(); showScreen('play');
 });
 
-// ---- Drill Cards ----
-document.querySelectorAll('.drill-card').forEach((c) => c.addEventListener('click', () => {
-  document.querySelectorAll('.drill-card').forEach((x) => x.classList.remove('active'));
-  c.classList.add('active');
-  selectedDrill = c.dataset.drill;
-  $('hudScoreBox').classList.toggle('hidden', selectedDrill !== 'targets');
-}));
+// ---- Drill Cards & Animated Demo ----
+function renderDrillCards() {
+  $('drillCards').innerHTML = DRILLS.map((d) => `
+    <button type="button" class="drill-card ${d.id === selectedDrill ? 'active' : ''}" data-drill="${d.id}">
+      <span>${d.icon}</span><strong>${d.name}</strong><small>${d.short}</small>
+    </button>
+  `).join('');
+  document.querySelectorAll('.drill-card').forEach((c) => c.addEventListener('click', () => selectDrill(c.dataset.drill)));
+}
+function selectDrill(id) {
+  selectedDrill = id;
+  document.querySelectorAll('.drill-card').forEach((x) => x.classList.toggle('active', x.dataset.drill === id));
+  const d = getDrill(id);
+  $('duration').value = String(d.defaultSec);
+  $('hudTime').textContent = d.defaultSec ? `${d.defaultSec}s` : 'Free';
+  $('hudScoreBox').classList.toggle('hidden', id !== 'targets');
+}
+renderDrillCards();
+
+function openDemo() {
+  const d = getDrill(selectedDrill);
+  $('demoTitle').textContent = `${d.icon} ${d.name} Demo`;
+  $('demoGoal').textContent = d.goal;
+  $('demoCues').innerHTML = d.cues.map((c) => `<li>${c}</li>`).join('');
+  $('demoModal').classList.remove('hidden');
+  demoAnim.start(d.id);
+}
+function closeDemo() {
+  demoAnim.stop();
+  $('demoModal').classList.add('hidden');
+}
+$('btnDemo').addEventListener('click', openDemo);
+$('btnCloseDemo').addEventListener('click', closeDemo);
+$('btnDemoSlow').addEventListener('click', () => {
+  demoAnim.setSpeed(0.5);
+  $('btnDemoSlow').classList.add('primary'); $('btnDemoNorm').classList.remove('primary');
+});
+$('btnDemoNorm').addEventListener('click', () => {
+  demoAnim.setSpeed(1.0);
+  $('btnDemoNorm').classList.add('primary'); $('btnDemoSlow').classList.remove('primary');
+});
+$('btnDemoGo').addEventListener('click', () => {
+  closeDemo();
+  if (running && !recording) startWithCountdown();
+  else if (!running) startCamera();
+});
+
+async function startWithCountdown() {
+  const cd = $('countdownOverlay');
+  cd.classList.remove('hidden');
+  for (const n of ['3', '2', '1']) {
+    cd.textContent = n; chime(660, 70);
+    await new Promise((r) => setTimeout(r, 750));
+  }
+  cd.classList.add('hidden');
+  beginDrill();
+}
 
 // ---- Tracker & Camera ----
 async function ensureTracker() {
-  const mode = $('mode').value;
-  const poseEvery = +$('poseEvery').value;
+  const mode = $('mode').value, poseEvery = +$('poseEvery').value;
   if (tracker && tracker.mode === mode && tracker.poseEvery === poseEvery) return tracker;
   $('btnStart').disabled = true;
   log('Loading AI models (first time takes a few seconds, then cached)…');
@@ -168,7 +203,6 @@ async function ensureTracker() {
   log('Ready! Tap Start Camera.');
   return tracker;
 }
-
 async function startCamera() {
   stopAll();
   await ensureTracker();
@@ -180,11 +214,8 @@ async function startCamera() {
     video.srcObject = stream;
     await video.play();
     startLoop();
-  } catch (e) {
-    log(`Camera error: ${e.message}. Needs HTTPS or localhost.`);
-  }
+  } catch (e) { log(`Camera error: ${e.message}. Needs HTTPS or localhost.`); }
 }
-
 function stopAll() {
   running = false;
   if (recording) finishDrill();
@@ -192,38 +223,28 @@ function stopAll() {
   video.srcObject = null;
   $('btnRecord').disabled = true;
 }
-
 function scheduleNextFrame() {
   if (!running) return;
   if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(onFrame);
   else requestAnimationFrame(() => onFrame());
 }
-
 function startLoop() {
-  running = true;
-  lastVideoTime = -1;
-  fpsTimes = [];
+  running = true; lastVideoTime = -1; fpsTimes = [];
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   overlay.width = vw; overlay.height = vh;
   stage.style.aspectRatio = `${vw} / ${vh}`;
-  analyzer = new DribbleAnalyzer({
-    aspect: vw / vh,
-    drill: selectedDrill,
-    ballSize: activeProfile?.ballSize || 5,
-  });
+  analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: selectedDrill, ballSize: activeProfile?.ballSize || 5 });
   $('btnRecord').disabled = false;
   updateLockBadge();
-  log('Live! Tap the basketball once on screen to lock its colour, then tap Start Drill.');
+  log('Live! Tap the ball once to lock it, or Watch Demo, then tap Start Drill.');
   scheduleNextFrame();
 }
-
 function updateLockBadge() {
   const el = $('lockBadge');
   if (!tracker) return;
   if (tracker.color.locked) {
-    const t = tracker.color.target;
     el.textContent = 'Ball Locked ✅';
-    el.style.borderColor = `hsl(${t.h}, 85%, 55%)`;
+    el.style.borderColor = `hsl(${tracker.color.target.h}, 85%, 55%)`;
   } else {
     el.textContent = tracker.dfine ? 'AI Searching… (or tap ball)' : 'Tap ball to lock';
     el.style.borderColor = '';
@@ -241,8 +262,7 @@ $('videoFile').addEventListener('change', async (e) => {
   await new Promise((res) => { video.onloadeddata = res; });
   lastTs = Math.max(lastTs + 1, performance.now());
   tracker.process(video, lastTs);
-  startLoop();
-  beginDrill();
+  startLoop(); beginDrill();
   await video.play();
   video.onended = () => { if (recording) finishDrill(); running = false; };
 });
@@ -250,9 +270,7 @@ $('videoFile').addEventListener('change', async (e) => {
 overlay.addEventListener('click', (e) => {
   if (!running || !tracker || !video.videoWidth) return;
   const r = overlay.getBoundingClientRect();
-  const nx = (e.clientX - r.left) / r.width;
-  const ny = (e.clientY - r.top) / r.height;
-  const t = tracker.color.sampleAt(video, video.videoWidth, video.videoHeight, nx, ny);
+  const t = tracker.color.sampleAt(video, video.videoWidth, video.videoHeight, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
   updateLockBadge();
   if (t) { chime(740, 70); log('Ball locked! Tap Start Drill when ready.'); }
 });
@@ -265,20 +283,12 @@ function spawnTarget() {
 function beginDrill() {
   if (!running) return;
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-  analyzer = new DribbleAnalyzer({
-    aspect: vw / vh,
-    drill: selectedDrill,
-    ballSize: activeProfile?.ballSize || 5,
-  });
-  recordedFrames = [];
-  targetScore = 0;
-  warnedTenSec = false;
-  if (selectedDrill === 'targets') spawnTarget();
-  else arTarget = null;
+  analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: selectedDrill, ballSize: activeProfile?.ballSize || 5 });
+  recordedFrames = []; targetScore = 0; warnedTenSec = false;
+  if (selectedDrill === 'targets') spawnTarget(); else arTarget = null;
   $('hudTargetScore').textContent = '0';
 
-  recording = true;
-  recStart = performance.now();
+  recording = true; recStart = performance.now();
   $('btnRecord').textContent = 'Stop Drill';
   $('btnRecord').classList.add('recording');
   chime(880, 120);
@@ -291,17 +301,14 @@ function beginDrill() {
     const rem = limit > 0 ? Math.max(0, Math.ceil((limit - elapsed) / 1000)) : Math.floor(elapsed / 1000);
     $('hudTime').textContent = `${rem}s`;
     if (limit > 0 && rem <= 10 && rem > 0 && !warnedTenSec) {
-      warnedTenSec = true;
-      speak('10 seconds left!', $('voiceOn').checked, 0);
+      warnedTenSec = true; speak('10 seconds left!', $('voiceOn').checked, 0);
     }
     if (limit > 0 && elapsed >= limit) finishDrill();
   }, 200);
 }
 
 async function finishDrill() {
-  recording = false;
-  clearInterval(recTimer);
-  arTarget = null;
+  recording = false; clearInterval(recTimer); arTarget = null;
   $('btnRecord').textContent = 'Start Drill';
   $('btnRecord').classList.remove('recording');
   if (stage.classList.contains('expanded')) toggleExpand();
@@ -316,23 +323,15 @@ async function finishDrill() {
   const feedback = buildFeedback(summary, analyzer.drill, activeProfile?.age || 10, prevBest);
 
   const session = {
-    id: Date.now(),
-    date: new Date().toISOString(),
-    profileId: activeProfile?.id || null,
-    playerName: activeProfile?.name || 'Guest',
-    playerAge: activeProfile?.age || 10,
-    ballSize: activeProfile?.ballSize || 5,
-    drill: analyzer.drill,
-    mode: tracker.mode,
-    delegates: tracker.delegates,
+    id: Date.now(), date: new Date().toISOString(),
+    profileId: activeProfile?.id || null, playerName: activeProfile?.name || 'Guest',
+    playerAge: activeProfile?.age || 10, ballSize: activeProfile?.ballSize || 5,
+    drill: analyzer.drill, mode: tracker.mode, delegates: tracker.delegates,
     videoSize: { w: video.videoWidth, h: video.videoHeight },
-    summary,
-    feedback,
-    dribbles: analyzer.dribbles,
-    frames: recordedFrames,
+    summary, feedback, dribbles: analyzer.dribbles, frames: recordedFrames,
   };
   await saveSession(session).catch(() => {});
-  renderResults(session, prevBest);
+  await renderProgressScreen(session, prevBest);
   showScreen('progress');
 }
 
@@ -342,41 +341,28 @@ function toggleExpand() {
 }
 $('btnExpand').addEventListener('click', toggleExpand);
 $('btnStart').addEventListener('click', startCamera);
-$('btnFlip').addEventListener('click', () => {
-  facingMode = facingMode === 'environment' ? 'user' : 'environment';
-  if (stream) startCamera();
-});
+$('btnFlip').addEventListener('click', () => { facingMode = facingMode === 'environment' ? 'user' : 'environment'; if (stream) startCamera(); });
 $('btnRecord').addEventListener('click', () => (recording ? finishDrill() : beginDrill()));
 
 function onFrame() {
   if (!running) return;
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    const now = performance.now();
-    const ts = Math.max(lastTs + 1, now);
-    lastTs = ts;
-
+    const now = performance.now(), ts = Math.max(lastTs + 1, now); lastTs = ts;
     const { ball, pose, src } = tracker.process(video, ts);
     const tRel = recording ? (stream ? now - recStart : video.currentTime * 1000) : now;
     const events = analyzer.push({ t: tRel, ball, pose });
 
-    // AR Target hit check
     if (recording && arTarget && ball) {
       if (Math.hypot(ball.x - arTarget.x, ball.y - arTarget.y) < arTarget.r + Math.max(0.03, ball.r)) {
-        targetScore++;
-        $('hudTargetScore').textContent = targetScore;
-        chime(988, 80);
-        spawnTarget();
+        targetScore++; $('hudTargetScore').textContent = targetScore; chime(988, 80); spawnTarget();
       }
     }
-
-    // Live Voice Coach cues during recording
     if (recording && $('voiceOn').checked && events.some((ev) => ev.type === 'bounce')) {
       const lastD = analyzer.dribbles[analyzer.dribbles.length - 1];
       if (lastD?.heightRatio > 1.2) speak('Lower!', true, 5000);
       else if (lastD?.knee > 168) speak('Bend your knees!', true, 7000);
     }
-
     if (recording) {
       recordedFrames.push({
         t: Math.round(tRel),
@@ -384,11 +370,9 @@ function onFrame() {
         p: pose ? KEEP_LANDMARKS.map((i) => pose[i] ? [+pose[i].x.toFixed(4), +pose[i].y.toFixed(4), +(pose[i].visibility ?? 1).toFixed(2)] : null) : null,
       });
     }
-
     fpsTimes.push(now);
     while (fpsTimes.length && now - fpsTimes[0] > 1000) fpsTimes.shift();
-    drawOverlay(ball, pose, src);
-    updateHud();
+    drawOverlay(ball, pose, src); updateHud();
     if (tracker.frameNo % 10 === 0) updateLockBadge();
   }
   scheduleNextFrame();
@@ -399,30 +383,23 @@ function drawOverlay(ball, pose, src) {
   const W = overlay.width, H = overlay.height;
   ctx.clearRect(0, 0, W, H);
   if (pose) {
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-    ctx.lineWidth = Math.max(2, W / 240);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)'; ctx.lineWidth = Math.max(2, W / 240);
     for (const [a, b] of BONES) {
       const pa = pose[a], pb = pose[b];
       if (!pa || !pb || (pa.visibility ?? 1) < 0.4 || (pb.visibility ?? 1) < 0.4) continue;
       ctx.beginPath(); ctx.moveTo(pa.x * W, pa.y * H); ctx.lineTo(pb.x * W, pb.y * H); ctx.stroke();
     }
     if (analyzer.body?.hipY != null) {
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)';
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath(); ctx.moveTo(0, analyzer.body.hipY * H); ctx.lineTo(W, analyzer.body.hipY * H); ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)'; ctx.setLineDash([6, 6]);
+      ctx.beginPath(); ctx.moveTo(0, analyzer.body.hipY * H); ctx.lineTo(W, analyzer.body.hipY * H); ctx.stroke(); ctx.setLineDash([]);
     }
   }
   if (arTarget) {
-    ctx.strokeStyle = '#22c55e';
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(arTarget.x * W, arTarget.y * H, arTarget.r * W, 0, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#22c55e'; ctx.fillStyle = 'rgba(34, 197, 94, 0.25)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(arTarget.x * W, arTarget.y * H, arTarget.r * W, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
   if (ball) {
-    ctx.strokeStyle = src === 'ai' ? '#22c55e' : '#f97316';
-    ctx.lineWidth = Math.max(3, W / 140);
+    ctx.strokeStyle = src === 'ai' ? '#22c55e' : '#f97316'; ctx.lineWidth = Math.max(3, W / 140);
     ctx.beginPath(); ctx.arc(ball.x * W, ball.y * H, Math.max(12, ball.r * W), 0, Math.PI * 2); ctx.stroke();
   }
 }
@@ -433,18 +410,76 @@ function updateHud() {
   $('hudL').textContent = ds.filter((d) => d.hand === 'L').length;
   $('hudR').textContent = ds.filter((d) => d.hand === 'R').length;
   $('hudFps').textContent = `${fpsTimes.length}`;
-  const fb = $('frameBadge');
-  fb.textContent = analyzer.framingOk ? 'Body framed ✅' : (analyzer.poseFrames ? 'Step back to show feet' : 'Looking for player…');
+  $('frameBadge').textContent = analyzer.framingOk ? 'Body framed ✅' : (analyzer.poseFrames ? 'Step back to show feet' : 'Looking for player…');
+}
+
+async function renderProgressScreen(latestSession = null, prevBest = null) {
+  const list = await listSessions(activeProfile?.id || null).catch(() => []);
+  const rep = buildPlayerReport(list, activeProfile?.age || 10);
+  const repEl = $('playerReport');
+  if (rep) {
+    repEl.innerHTML = `
+      <div class="report-card">
+        <div class="report-head">
+          <div><strong>${activeProfile?.avatar || '🏀'} ${activeProfile?.name || 'Player'} Report Card</strong>
+            <div class="muted">${rep.totalSessions} drills · ${rep.totalDribbles} total dribbles</div>
+          </div>
+          <div class="ovr-badge">${rep.overall} OVR</div>
+        </div>
+        ${rep.pillars.map((p) => `
+          <div class="pillar-row">
+            <span>${p.label}</span>
+            <div class="bar-bg"><div class="bar-fill" style="width:${p.score}%;background:${p.score >= 75 ? '#22c55e' : '#eab308'}"></div></div>
+            <strong>${p.score}</strong>
+          </div>
+        `).join('')}
+        <div class="mt"><strong>✅ Strong Points:</strong><div class="muted">${rep.strong.join(' ')}</div></div>
+        <div class="mt"><strong>🎯 Work On Next:</strong><div class="muted">${rep.weak.join(' ')}</div></div>
+        <div class="rec-row">
+          ${rep.recommendations.map((r) => `<button type="button" class="btn small primary rec-btn" data-drill="${r.drillId}">Try ${getDrill(r.drillId).name}</button>`).join('')}
+        </div>
+      </div>
+    `;
+    repEl.querySelectorAll('.rec-btn').forEach((b) => b.addEventListener('click', () => {
+      selectDrill(b.dataset.drill); showScreen('play'); openDemo();
+    }));
+  } else {
+    repEl.innerHTML = '';
+  }
+
+  if (latestSession) renderResults(latestSession, prevBest);
+
+  const hEl = $('historyList');
+  if (!list.length) { hEl.innerHTML = '<p class="muted">No saved drills for this player yet.</p>'; return; }
+  hEl.innerHTML = list.map((s) => `
+    <div class="hist-item" data-id="${s.id}">
+      <div><strong>${getDrill(s.drill).name}</strong> · ${s.summary.dribbles} dribbles (${s.summary.durationSec}s) · ${s.summary.ballCoverage}% tracked
+        <div class="muted">${new Date(s.id).toLocaleString()}</div>
+      </div>
+      <div class="hist-btns">
+        <button class="btn small view">View</button>
+        <button class="btn small del">Delete</button>
+      </div>
+    </div>
+  `).join('');
+  hEl.querySelectorAll('.view').forEach((b) => b.addEventListener('click', async (e) => {
+    const s = await getSession(+e.target.closest('.hist-item').dataset.id);
+    if (s) renderResults(s);
+  }));
+  hEl.querySelectorAll('.del').forEach((b) => b.addEventListener('click', async (e) => {
+    await deleteSession(+e.target.closest('.hist-item').dataset.id);
+    renderProgressScreen();
+  }));
 }
 
 function renderResults(s, prevBest = null) {
-  const sum = s.summary;
+  const sum = s.summary, dInfo = getDrill(s.drill);
   const pbTxt = prevBest != null
     ? (sum.dribbles > prevBest ? `🏆 New Best! (+${sum.dribbles - prevBest})` : `Best: ${prevBest}`)
     : 'First run!';
   $('resultsBody').innerHTML = `
     <div class="hero-banner">
-      <div><strong>${s.playerName}</strong> · ${s.drill.toUpperCase()} (${BALL_SIZES[s.ballSize]?.label.split(' ')[0] || 'Size 5'})<div class="muted">${pbTxt}</div></div>
+      <div><strong>${s.playerName}</strong> · ${dInfo.icon} ${dInfo.name} (${BALL_SIZES[s.ballSize]?.label.split(' ')[0] || 'Size 5'})<div class="muted">${pbTxt}</div></div>
       <div style="font-size:1.5rem;font-weight:800">${sum.dribbles} 🏀</div>
     </div>
     <div class="stat-grid">
@@ -452,7 +487,7 @@ function renderResults(s, prevBest = null) {
       <div class="stat"><div class="v">${sum.left.count} / ${sum.right.count}</div><div class="l">Left / Right</div></div>
       <div class="stat"><div class="v">${sum.avgHeightCm != null ? sum.avgHeightCm + ' cm' : '—'}</div><div class="l">Bounce Height</div></div>
       <div class="stat"><div class="v">${sum.avgSpeedMps != null ? sum.avgSpeedMps + ' m/s' : '—'}</div><div class="l">Ball Speed</div></div>
-      <div class="stat"><div class="v">${sum.moves?.crossover || 0} / ${sum.moves?.between_legs || 0}</div><div class="l">Cross / BTL</div></div>
+      <div class="stat"><div class="v">${sum.moves?.v_dribble || 0} / ${sum.moves?.crossover || 0}</div><div class="l">Fakes / Cross</div></div>
       <div class="stat"><div class="v">${sum.ballCoverage}%</div><div class="l">Ball Tracked</div></div>
     </div>
     <h3>Coach Tips</h3>
@@ -474,29 +509,23 @@ function exportSession(s) {
   a.click();
 }
 
-async function renderHistory() {
-  const list = await listSessions(activeProfile?.id || null).catch(() => []);
-  const el = $('historyList');
-  if (!list.length) { el.innerHTML = '<p class="muted">No saved drills for this player yet.</p>'; return; }
-  el.innerHTML = list.map((s) => `
-    <div class="hist-item" data-id="${s.id}">
-      <div><strong>${s.drill.toUpperCase()}</strong> · ${s.summary.dribbles} dribbles (${s.summary.durationSec}s) · ${s.summary.ballCoverage}% tracked
-        <div class="muted">${new Date(s.id).toLocaleString()}</div>
-      </div>
-      <div class="hist-btns">
-        <button class="btn small view">View</button>
-        <button class="btn small del">Delete</button>
-      </div>
-    </div>
-  `).join('');
-  el.querySelectorAll('.view').forEach((b) => b.addEventListener('click', async (e) => {
-    const s = await getSession(+e.target.closest('.hist-item').dataset.id);
-    if (s) renderResults(s);
-  }));
-  el.querySelectorAll('.del').forEach((b) => b.addEventListener('click', async (e) => {
-    await deleteSession(+e.target.closest('.hist-item').dataset.id);
-    renderHistory();
-  }));
-}
+// ---- Backup / Restore (Zero-DB Sync) ----
+$('btnBackup').addEventListener('click', async () => {
+  const data = { exportedAt: new Date().toISOString(), profiles: await listProfiles(), sessions: await listSessions() };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `hoopcoach-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+});
+$('restoreFile').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const data = JSON.parse(await f.text());
+  for (const p of data.profiles || []) await saveProfile(p);
+  for (const s of data.sessions || []) await saveSession(s);
+  await loadProfiles();
+  alert(`Restored ${(data.profiles || []).length} players and ${(data.sessions || []).length} sessions!`);
+});
 
 loadProfiles();

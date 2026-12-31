@@ -17,7 +17,7 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
       <div>
-        <h1>HoopCoach <span class="badge">v1.0</span></h1>
+        <h1>HoopCoach <span class="badge">v1.1</span></h1>
         <div id="activePlayerPill" class="sub-pill">No player selected</div>
       </div>
     </div>
@@ -68,21 +68,19 @@
 
     <!-- SCREEN 2: PLAY / DRILLS -->
     <section id="screen-play" class="panel hidden">
-      <div class="drill-strip" id="drillCards">
-        <button type="button" class="drill-card active" data-drill="free"><span>🏀</span><strong>Free Play</strong><small>Any move</small></button>
-        <button type="button" class="drill-card" data-drill="right"><span>👉</span><strong>Right Hand</strong><small>Power pounds</small></button>
-        <button type="button" class="drill-card" data-drill="left"><span>👈</span><strong>Left Hand</strong><small>Weak hand</small></button>
-        <button type="button" class="drill-card" data-drill="crossover"><span>⚡</span><strong>Crossovers</strong><small>Switch fast</small></button>
-        <button type="button" class="drill-card" data-drill="targets"><span>🎯</span><strong>Target Game</strong><small>Hit circles!</small></button>
-      </div>
+      <div class="drill-strip" id="drillCards"></div>
 
       <div class="setup-bar">
-        <span>📏 Prop phone <b>6–8 ft</b> away · Show <b>head to shoes</b> · Tap ball once</span>
-        <select id="duration" aria-label="Time">
-          <option value="30">30s</option>
-          <option value="60">60s</option>
-          <option value="0">Free</option>
-        </select>
+        <span>📏 Prop phone <b>6–8 ft</b> away · Head to shoes · Tap ball once</span>
+        <div class="setup-right">
+          <button id="btnDemo" class="btn small" type="button">🎬 Watch Demo</button>
+          <select id="duration" aria-label="Time">
+            <option value="20">20s</option>
+            <option value="30" selected>30s</option>
+            <option value="60">60s</option>
+            <option value="0">Free</option>
+          </select>
+        </div>
       </div>
 
       <div id="stage" class="stage">
@@ -95,6 +93,7 @@
           <div><span id="hudTime">30s</span><small>TIME</small></div>
           <div><span id="hudFps">0</span><small>FPS</small></div>
         </div>
+        <div id="countdownOverlay" class="countdown hidden">3</div>
         <div id="frameBadge" class="frame-badge">Waiting for camera</div>
         <div id="lockBadge" class="lock-badge">Tap ball to lock</div>
         <button id="btnExpand" class="expand-btn" type="button">Expand</button>
@@ -109,8 +108,30 @@
       </div>
     </section>
 
-    <!-- SCREEN 3: PROGRESS (RESULTS + HISTORY) -->
+    <!-- ANIMATED DEMO MODAL -->
+    <div id="demoModal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="demoTitle">🏀 Drill Demo</h3>
+          <button id="btnCloseDemo" class="btn small" type="button">✕</button>
+        </div>
+        <div class="demo-stage">
+          <canvas id="demoCanvas" width="320" height="240"></canvas>
+          <div id="demoCaption" class="demo-caption">Watch the move!</div>
+        </div>
+        <div class="demo-controls">
+          <button id="btnDemoSlow" class="btn small" type="button">🐢 0.5× Slow-Mo</button>
+          <button id="btnDemoNorm" class="btn small primary" type="button">⚡ 1× Normal</button>
+        </div>
+        <p id="demoGoal" class="muted"></p>
+        <ul id="demoCues" class="cue-list"></ul>
+        <button id="btnDemoGo" class="btn primary full" type="button">Got It — My Turn! (3-2-1)</button>
+      </div>
+    </div>
+
+    <!-- SCREEN 3: PROGRESS (REPORT CARD + RESULTS + HISTORY) -->
     <section id="screen-progress" class="panel hidden">
+      <div id="playerReport"></div>
       <div id="resultsBody"><p class="muted">Finish a drill to see your score, badges, and coaching tips!</p></div>
       <h3 class="mt">Past Sessions</h3>
       <div id="historyList"></div>
@@ -143,6 +164,13 @@
         <div class="setting-row">
           <div><strong>Test with Recorded Video</strong><div class="muted">Upload a clip from your phone to test without standing in front of it.</div></div>
           <label class="btn small file-btn">Choose Video<input id="videoFile" type="file" accept="video/*" hidden /></label>
+        </div>
+        <div class="setting-row">
+          <div><strong>Backup / Move Data</strong><div class="muted">Save all players &amp; reports to a file (or load on another device).</div></div>
+          <div style="display:flex;gap:6px;">
+            <button id="btnBackup" class="btn small" type="button">Backup</button>
+            <label class="btn small file-btn">Restore<input id="restoreFile" type="file" accept=".json,application/json" hidden /></label>
+          </div>
         </div>
       </div>
 
