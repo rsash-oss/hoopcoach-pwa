@@ -1,5 +1,5 @@
-const CACHE = 'hoopcoach-v6';
-// Only pre-cache the lightweight app shell + demo illustrations (~264 KB) on install
+const CACHE = 'hoopcoach-v7';
+// Only pre-cache the lightweight app shell + demo videos (~1 MB) on install
 // so SW registration never fails; large WASM/ONNX/task models are cached on first fetch.
 const SHELL = [
   './',
@@ -21,12 +21,12 @@ const SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './assets/demos/hand_grip_closeup.webp',
-  './assets/demos/demo_pound.webp',
-  './assets/demos/demo_v_dribble.webp',
-  './assets/demos/demo_in_out.webp',
-  './assets/demos/demo_crossover.webp',
-  './assets/demos/demo_two_cross.webp',
-  './assets/demos/demo_btl.webp',
+  './assets/demos/vid_pound.mp4',
+  './assets/demos/vid_v_dribble.mp4',
+  './assets/demos/vid_in_out.mp4',
+  './assets/demos/vid_crossover.mp4',
+  './assets/demos/vid_two_cross.mp4',
+  './assets/demos/vid_btl.mp4',
 ];
 
 self.addEventListener('install', (e) => {

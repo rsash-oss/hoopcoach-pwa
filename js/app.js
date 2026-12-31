@@ -16,12 +16,7 @@ const video = $('video');
 const overlay = $('overlay');
 const stage = $('stage');
 const ctx = overlay.getContext('2d');
-const demoViewer = new DemoViewer({
-  imgEl: $('demoImg'),
-  captionEl: $('demoCaption'),
-  stepEls: [...document.querySelectorAll('.step-btn')],
-  highlightEl: $('demoHighlight'),
-});
+const demoViewer = new DemoViewer($('demoVideo'));
 
 let profiles = [];
 let activeProfile = null;
@@ -197,19 +192,17 @@ function closeDemo() {
 }
 $('btnDemo').addEventListener('click', openDemo);
 $('btnCloseDemo').addEventListener('click', closeDemo);
-document.querySelectorAll('.step-btn').forEach((b) => b.addEventListener('click', () => {
-  demoViewer.paused = true; demoViewer.stop();
-  $('btnDemoPause').textContent = '▶';
-  demoViewer.setStep(+b.dataset.step);
-}));
 $('btnDemoSlow').addEventListener('click', () => {
-  const slow = demoViewer.speed === 1.0;
-  demoViewer.setSpeed(slow ? 0.5 : 1.0);
-  $('btnDemoSlow').classList.toggle('primary', slow);
+  demoViewer.setSpeed(0.5);
+  $('btnDemoSlow').classList.add('primary'); $('btnDemoNorm').classList.remove('primary');
+});
+$('btnDemoNorm').addEventListener('click', () => {
+  demoViewer.setSpeed(1.0);
+  $('btnDemoNorm').classList.add('primary'); $('btnDemoSlow').classList.remove('primary');
 });
 $('btnDemoPause').addEventListener('click', () => {
   const paused = demoViewer.togglePause();
-  $('btnDemoPause').textContent = paused ? '▶' : '⏸';
+  $('btnDemoPause').textContent = paused ? '▶ Play' : '⏸ Pause';
 });
 $('btnDemoGo').addEventListener('click', () => {
   closeDemo();

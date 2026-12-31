@@ -73,7 +73,7 @@ video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-
 .modal-head h3 { margin: 0; }
 .demo-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
 .demo-stage { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid #334155; margin-bottom: 8px; background: #0f172a; }
-.demo-stage img { width: 100%; height: auto; display: block; }
+.demo-stage img, #demoVideo { position: static; width: 100%; height: auto; display: block; }
 .demo-highlight { position: absolute; top: 0; bottom: 0; width: 33.333%; left: 0; border: 3px solid #f97316; box-shadow: inset 0 0 18px rgba(249,115,22,0.35); border-radius: 8px; transition: left 0.25s ease; pointer-events: none; }
 .demo-caption { background: #020617; padding: 8px 10px; font-size: .86rem; font-weight: 700; text-align: center; color: #fde047; border-top: 1px solid #334155; }
 .demo-controls { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }

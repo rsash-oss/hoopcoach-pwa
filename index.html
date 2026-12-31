@@ -17,7 +17,7 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
       <div>
-        <h1>HoopCoach <span class="badge">v1.2</span></h1>
+        <h1>HoopCoach <span class="badge">v1.3</span></h1>
         <div id="activePlayerPill" class="sub-pill">No player selected</div>
       </div>
     </div>
@@ -109,22 +109,18 @@
         </div>
 
         <div class="demo-tabs">
-          <button id="tabDemoMove" class="btn small primary" type="button">🎬 Step-by-Step Move</button>
+          <button id="tabDemoMove" class="btn small primary" type="button">🎬 Watch Video</button>
           <button id="tabDemoGrip" class="btn small" type="button">🖐️ Hand &amp; Finger Grip</button>
         </div>
 
         <div id="demoMovePane">
           <div class="demo-stage">
-            <img id="demoImg" src="./assets/demos/demo_pound.webp" alt="Drill sequence" />
-            <div id="demoHighlight" class="demo-highlight"></div>
-            <div id="demoCaption" class="demo-caption">1. Ready stance</div>
+            <video id="demoVideo" playsinline muted loop autoplay controls></video>
           </div>
           <div class="demo-controls">
-            <button type="button" class="btn small step-btn active" data-step="0">Step 1</button>
-            <button type="button" class="btn small step-btn" data-step="1">Step 2</button>
-            <button type="button" class="btn small step-btn" data-step="2">Step 3</button>
-            <button id="btnDemoSlow" class="btn small" type="button">🐢 0.5×</button>
-            <button id="btnDemoPause" class="btn small" type="button">⏸</button>
+            <button id="btnDemoSlow" class="btn small" type="button">🐢 0.5× Slow-Mo</button>
+            <button id="btnDemoNorm" class="btn small primary" type="button">⚡ 1× Normal</button>
+            <button id="btnDemoPause" class="btn small" type="button">⏸ Pause</button>
           </div>
           <p id="demoGoal" class="muted"></p>
           <ul id="demoCues" class="cue-list"></ul>
