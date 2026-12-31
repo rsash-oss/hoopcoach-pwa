@@ -1,20 +1,26 @@
-// Dribble analytics engine. Pure JS, no DOM, so it can run in the browser
-// or in Node (for re-analysing exported session data).
-//
-// Coordinates are normalised to the video frame: x,y in [0,1], y grows DOWN.
-// Pose landmarks use MediaPipe's 33-point BlazePose indexing (anatomical
-// left/right, i.e. the player's own left/right hand).
+// Dribble analytics engine (pure JS, no DOM).
+// Supports:
+//  - Virtual ruler using the player's actual ball size (Size 3..7) -> cm & m/s
+//  - Move classification: pound, crossover, between_legs
+//  - Streak-aware rhythm consistency (ignores intentional pauses)
+//  - First-half vs second-half fatigue drop-off
 
 export const LM = {
   NOSE: 0, L_EAR: 7, R_EAR: 8, L_SH: 11, R_SH: 12, L_WR: 15, R_WR: 16,
   L_IDX: 19, R_IDX: 20, L_HIP: 23, R_HIP: 24, L_KNEE: 25, R_KNEE: 26,
   L_ANK: 27, R_ANK: 28,
 };
-// Landmarks we keep in exported data (keeps files small).
 export const KEEP_LANDMARKS = [0, 7, 8, 11, 12, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28];
 
-const VIS = 0.5; // min landmark visibility to trust it
+export const BALL_SIZES = {
+  3: { label: 'Size 3 (Mini / Practice)', cm: 18.0 },
+  4: { label: 'Size 4 (Junior 25.5")', cm: 20.7 },
+  5: { label: 'Size 5 (Youth 27.5")', cm: 22.0 },
+  6: { label: 'Size 6 (Intermediate 28.5")', cm: 23.1 },
+  7: { label: 'Size 7 (Official 29.5")', cm: 24.0 },
+};
 
+const VIS = 0.5;
 const vis = (p) => p && (p.visibility === undefined || p.visibility >= VIS);
 const avg = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
 const std = (a) => {
@@ -24,7 +30,6 @@ const std = (a) => {
 };
 
 export function angleDeg(a, b, c, aspect = 1) {
-  // angle ABC in degrees, correcting x for the frame aspect ratio
   const v1x = (a.x - b.x) * aspect, v1y = a.y - b.y;
   const v2x = (c.x - b.x) * aspect, v2y = c.y - b.y;
   const d = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
@@ -34,40 +39,40 @@ export function angleDeg(a, b, c, aspect = 1) {
 }
 
 export class DribbleAnalyzer {
-  /**
-   * @param {object} opts
-   * @param {number} opts.aspect  video width / height
-   * @param {string} opts.drill   'free' | 'right' | 'left' | 'crossover'
-   */
-  constructor({ aspect = 16 / 9, drill = 'free' } = {}) {
+  constructor({ aspect = 16 / 9, drill = 'free', ballSize = 5 } = {}) {
     this.aspect = aspect;
     this.drill = drill;
+    this.ballSize = ballSize;
+    this.ballCm = (BALL_SIZES[ballSize] || BALL_SIZES[5]).cm;
     this.reset();
   }
 
   reset() {
     this.state = 'unknown';
-    this.ext = null;          // running extreme (max y when going down, min y when going up)
-    this.minY = null; this.maxY = null; // used while state is unknown
+    this.ext = null;
+    this.minY = null; this.maxY = null;
     this.lastSeenT = -1;
     this.pendingApex = null;
     this.dribbles = [];
     this.frames = 0; this.ballFrames = 0; this.poseFrames = 0;
     this.headVals = [];
+    this.ballRadii = [];
     this.body = null;
     this.firstT = null; this.lastT = null;
+    this.framingOk = false;
   }
 
-  // ---- body model -------------------------------------------------------
   _updateBody(lm) {
     const hipL = lm[LM.L_HIP], hipR = lm[LM.R_HIP];
     if (!vis(hipL) || !vis(hipR)) return;
     const b = {
       hipY: (hipL.y + hipR.y) / 2,
       midX: (hipL.x + hipR.x) / 2,
-      ankleY: null, shoulderW: null, knee: null,
+      ankleY: null, ankLX: null, ankRX: null, shoulderW: null, knee: null,
     };
     const ankL = lm[LM.L_ANK], ankR = lm[LM.R_ANK];
+    if (vis(ankL)) b.ankLX = ankL.x;
+    if (vis(ankR)) b.ankRX = ankR.x;
     const ank = [ankL, ankR].filter(vis).map((p) => p.y);
     if (ank.length) b.ankleY = avg(ank);
     const shL = lm[LM.L_SH], shR = lm[LM.R_SH];
@@ -80,30 +85,26 @@ export class DribbleAnalyzer {
       }
     }
     if (knees.length) b.knee = avg(knees);
-    // light smoothing so single noisy frames don't jump the reference
     if (this.body) {
       const s = 0.3;
-      for (const key of ['hipY', 'midX', 'ankleY', 'shoulderW', 'knee']) {
+      for (const key of ['hipY', 'midX', 'ankleY', 'ankLX', 'ankRX', 'shoulderW', 'knee']) {
         if (b[key] == null) b[key] = this.body[key];
         else if (this.body[key] != null) b[key] = this.body[key] * (1 - s) + b[key] * s;
       }
     }
     this.body = b;
+    this.framingOk = !!(vis(lm[LM.NOSE]) && b.ankleY != null && b.ankleY < 0.97 && lm[LM.NOSE].y > 0.03);
   }
 
   _headMetric(lm) {
-    // Experimental "eyes up" proxy: how far the nose sits below the ear line,
-    // relative to shoulder width. Larger = head tilted down.
     const n = lm[LM.NOSE], eL = lm[LM.L_EAR], eR = lm[LM.R_EAR];
     if (!vis(n) || !this.body || !this.body.shoulderW) return;
     const ears = [eL, eR].filter(vis);
     if (!ears.length) return;
-    const earY = avg(ears.map((p) => p.y));
-    this.headVals.push((n.y - earY) / this.body.shoulderW);
+    this.headVals.push((n.y - avg(ears.map((p) => p.y))) / this.body.shoulderW);
   }
 
   scale() {
-    // vertical body scale used for thresholds: hip-to-ankle distance
     const b = this.body;
     if (b && b.ankleY != null && b.ankleY > b.hipY) return b.ankleY - b.hipY;
     return 0.3;
@@ -122,11 +123,6 @@ export class DribbleAnalyzer {
     return { hand: cand[0].hand, dist: cand[0].d };
   }
 
-  // ---- main per-frame entry ----------------------------------------------
-  /**
-   * @param {{t:number, ball:{x:number,y:number,r:number,score?:number}|null, pose:Array|null}} f
-   * @returns {Array<{type:string, dribble?:object}>} events
-   */
   push(f) {
     this.frames++;
     if (this.firstT == null) this.firstT = f.t;
@@ -138,7 +134,6 @@ export class DribbleAnalyzer {
     }
     const events = [];
     if (!f.ball) {
-      // lost the ball for too long -> forget the partial dribble
       if (this.lastSeenT >= 0 && f.t - this.lastSeenT > 350) {
         this.state = 'unknown'; this.ext = null; this.pendingApex = null;
         this.minY = this.maxY = null;
@@ -146,17 +141,18 @@ export class DribbleAnalyzer {
       return events;
     }
     this.ballFrames++;
+    if (f.ball.r > 0.008 && f.ball.r < 0.15) this.ballRadii.push(f.ball.r);
     this.lastSeenT = f.t;
-    const p = { x: f.ball.x, y: f.ball.y, t: f.t, pose: f.pose || (this.ext && this.ext.pose) || null };
+    const p = { x: f.ball.x, y: f.ball.y, r: f.ball.r, t: f.t, pose: f.pose || (this.ext && this.ext.pose) || null };
     const hyst = Math.max(0.012, 0.06 * this.scale());
 
     if (this.state === 'unknown') {
       if (!this.minY || p.y < this.minY.y) this.minY = p;
       if (!this.maxY || p.y > this.maxY.y) this.maxY = p;
-      if (p.y - this.minY.y > hyst) {          // started moving down
+      if (p.y - this.minY.y > hyst) {
         this._onApex(this.minY);
         this.state = 'down'; this.ext = p;
-      } else if (this.maxY.y - p.y > hyst) {   // started moving up (descent not seen)
+      } else if (this.maxY.y - p.y > hyst) {
         this.state = 'up'; this.ext = p;
       }
       return events;
@@ -169,7 +165,7 @@ export class DribbleAnalyzer {
         if (d) events.push({ type: 'bounce', dribble: d });
         this.state = 'up'; this.ext = p;
       }
-    } else { // up
+    } else {
       if (p.y <= this.ext.y) this.ext = p;
       else if (p.y - this.ext.y > hyst) {
         this._onApex(this.ext);
@@ -191,16 +187,36 @@ export class DribbleAnalyzer {
     if (!apex || pt.t - apex.t > 1500) return null;
     const sc = this.scale();
     const amp = pt.y - apex.y;
-    if (amp < Math.max(0.025, 0.15 * sc)) return null; // too small to be a dribble (jitter)
+    if (amp < Math.max(0.025, 0.15 * sc)) return null;
     const prev = this.dribbles[this.dribbles.length - 1];
-    if (prev && pt.t - prev.t < 110) return null;       // physically too fast -> noise
+    if (prev && pt.t - prev.t < 110) return null;
 
     const b = this.body;
     let heightRatio = null;
     if (b && b.ankleY != null && b.ankleY > b.hipY) heightRatio = (b.ankleY - apex.y) / (b.ankleY - b.hipY);
     else if (b) heightRatio = (pt.y - apex.y) / Math.max(1e-6, pt.y - b.hipY);
 
+    // Virtual ruler: convert vertical amplitude to cm using ball diameter in frame
+    const medR = this.ballRadii.length ? this.ballRadii[Math.floor(this.ballRadii.length / 2)] : null;
+    let heightCm = null, speedMps = null;
+    if (medR && medR > 0.008) {
+      // r is normalized to frame width; y is normalized to frame height (width/aspect)
+      const pxHeightNorm = amp / this.aspect; // in width-normalized units
+      heightCm = +((pxHeightNorm / (2 * medR)) * this.ballCm).toFixed(1);
+      const dtSec = Math.max(0.05, (pt.t - apex.t) / 1000);
+      speedMps = +((heightCm / 100) / dtSec).toFixed(2);
+    }
+
     const side = b ? (pt.x < b.midX ? 'imgL' : 'imgR') : null;
+    const crossover = !!(prev && prev.hand && apex.hand && prev.hand !== apex.hand);
+    const crossedMidline = !!(prev && prev.side && side && prev.side !== side);
+    let move = 'pound';
+    if (crossover || crossedMidline) {
+      const betweenAnk = b && b.ankLX != null && b.ankRX != null &&
+        pt.x >= Math.min(b.ankLX, b.ankRX) && pt.x <= Math.max(b.ankLX, b.ankRX);
+      move = betweenAnk ? 'between_legs' : 'crossover';
+    }
+
     const d = {
       i: this.dribbles.length + 1,
       t: Math.round(pt.t),
@@ -209,28 +225,31 @@ export class DribbleAnalyzer {
       bounceY: +pt.y.toFixed(4),
       bounceX: +pt.x.toFixed(4),
       hand: apex.hand,
-      handDist: apex.handDist != null ? +apex.handDist.toFixed(3) : null,
       heightRatio: heightRatio != null ? +heightRatio.toFixed(3) : null,
-      period: prev && pt.t - prev.t < 1500 ? Math.round(pt.t - prev.t) : null,
+      heightCm,
+      speedMps,
+      period: prev && pt.t - prev.t < 900 ? Math.round(pt.t - prev.t) : null,
       side,
-      crossover: !!(prev && prev.hand && apex.hand && prev.hand !== apex.hand),
-      crossedMidline: !!(prev && prev.side && side && prev.side !== side),
+      crossover,
+      crossedMidline,
+      move,
       knee: b && b.knee != null ? Math.round(b.knee) : null,
     };
     this.dribbles.push(d);
     return d;
   }
 
-  // ---- summary ------------------------------------------------------------
-  summarize(durationMs) {
+  summarize(durationMs, targetScore = null) {
     const ds = this.dribbles;
     const dur = durationMs ?? (this.lastT != null ? this.lastT - this.firstT : 0);
     const by = (h) => ds.filter((d) => d.hand === h);
     const L = by('L'), R = by('R');
-    const periods = ds.map((d) => d.period).filter((v) => v != null);
+    // Filter out >700ms pause outliers so intentional hand switches don't break rhythmCV
+    const periods = ds.map((d) => d.period).filter((v) => v != null && v < 700);
     const pm = avg(periods), ps = std(periods);
+
     const hand = (arr) => {
-      const per = arr.map((d) => d.period).filter((v) => v != null);
+      const per = arr.map((d) => d.period).filter((v) => v != null && v < 700);
       const hr = arr.map((d) => d.heightRatio).filter((v) => v != null);
       return {
         count: arr.length,
@@ -239,11 +258,27 @@ export class DribbleAnalyzer {
         avgHeight: hr.length ? +avg(hr).toFixed(2) : null,
       };
     };
+
     const hr = ds.map((d) => d.heightRatio).filter((v) => v != null);
+    const hCm = ds.map((d) => d.heightCm).filter((v) => v != null);
+    const spd = ds.map((d) => d.speedMps).filter((v) => v != null);
     const knees = ds.map((d) => d.knee).filter((v) => v != null);
-    const headDownPct = this.headVals.length
-      ? Math.round((100 * this.headVals.filter((v) => v > 0.35).length) / this.headVals.length)
-      : null;
+
+    // Fatigue check: first half vs second half bounce rate
+    const half = Math.floor(ds.length / 2);
+    let fatigueDropPct = null;
+    if (ds.length >= 12) {
+      const p1 = avg(ds.slice(0, half).map((d) => d.period).filter((v) => v != null && v < 700));
+      const p2 = avg(ds.slice(half).map((d) => d.period).filter((v) => v != null && v < 700));
+      if (p1 && p2) fatigueDropPct = Math.round(((p2 - p1) / p1) * 100);
+    }
+
+    const moves = {
+      pound: ds.filter((d) => d.move === 'pound').length,
+      crossover: ds.filter((d) => d.move === 'crossover').length,
+      between_legs: ds.filter((d) => d.move === 'between_legs').length,
+    };
+
     return {
       durationSec: +(dur / 1000).toFixed(1),
       dribbles: ds.length,
@@ -252,16 +287,20 @@ export class DribbleAnalyzer {
       right: hand(R),
       unknownHand: ds.filter((d) => !d.hand).length,
       crossovers: ds.filter((d) => d.crossover).length,
+      moves,
       avgHeight: hr.length ? +avg(hr).toFixed(2) : null,
+      avgHeightCm: hCm.length ? Math.round(avg(hCm)) : null,
+      avgSpeedMps: spd.length ? +avg(spd).toFixed(2) : null,
       rhythmCV: pm && ps != null ? +(ps / pm).toFixed(2) : null,
       avgKnee: knees.length ? Math.round(avg(knees)) : null,
-      headDownPct,
-      headMetricMedian: this.headVals.length
-        ? +[...this.headVals].sort((a, b) => a - b)[Math.floor(this.headVals.length / 2)].toFixed(2)
+      fatigueDropPct,
+      headDownPct: this.headVals.length
+        ? Math.round((100 * this.headVals.filter((v) => v > 0.35).length) / this.headVals.length)
         : null,
       ballCoverage: this.frames ? Math.round((100 * this.ballFrames) / this.frames) : 0,
       poseCoverage: this.frames ? Math.round((100 * this.poseFrames) / this.frames) : 0,
       frames: this.frames,
+      targetScore,
     };
   }
 }

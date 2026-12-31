@@ -1,7 +1,11 @@
-import { DribbleAnalyzer, KEEP_LANDMARKS } from './dribble.js';
+import { DribbleAnalyzer, KEEP_LANDMARKS, BALL_SIZES } from './dribble.js';
 import { buildFeedback } from './feedback.js';
 import { Tracker } from './tracker.js';
-import { saveSession, listSessions, getSession, deleteSession } from './storage.js';
+import { chime, speak } from './audio.js';
+import {
+  saveSession, listSessions, getSession, deleteSession,
+  saveProfile, listProfiles, deleteProfile,
+} from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -9,6 +13,10 @@ const overlay = $('overlay');
 const stage = $('stage');
 const ctx = overlay.getContext('2d');
 
+let profiles = [];
+let activeProfile = null;
+let selectedDrill = 'free';
+let selectedAvatar = '🦊';
 let tracker = null;
 let analyzer = null;
 let stream = null;
@@ -22,15 +30,15 @@ let lastTs = 0;
 let fpsTimes = [];
 let facingMode = 'environment';
 let deferredInstall = null;
+let arTarget = null;
+let targetScore = 0;
+let warnedTenSec = false;
 
 const statusEl = $('status');
 const log = (msg) => { statusEl.textContent = msg; };
 
-// ---- PWA registration & Install App handling ----
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
-}
-
+// ---- PWA Registration & Install ----
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -39,7 +47,6 @@ window.addEventListener('beforeinstallprompt', (e) => {
   $('btnInstall').classList.remove('hidden');
   $('installTip').classList.add('hidden');
 });
-
 $('btnInstall').addEventListener('click', async () => {
   if (!deferredInstall) return;
   deferredInstall.prompt();
@@ -47,18 +54,14 @@ $('btnInstall').addEventListener('click', async () => {
   deferredInstall = null;
   $('btnInstall').classList.add('hidden');
 });
-
 if (!isStandalone) {
   const ua = navigator.userAgent || '';
-  const isIOS = /iPad|iPhone|iPod/.test(ua);
-  const isBrave = !!navigator.brave || /Brave/i.test(ua);
-  if (isIOS) {
-    showInstallTip('iPad/iPhone: tap the Share icon ↑ then "Add to Home Screen" to install HoopCoach.');
-  } else if (isBrave) {
-    showInstallTip('Brave on Android often hides standalone PWA install. For a true full-screen app install, open this URL in Google Chrome → Menu → "Install app".');
+  if (/iPad|iPhone|iPod/.test(ua)) {
+    showInstallTip('iPad/iPhone: tap Share ↑ then "Add to Home Screen" to install HoopCoach.');
+  } else if (!!navigator.brave || /Brave/i.test(ua)) {
+    showInstallTip('Tip: Brave Android hides full-screen PWA install. Use Google Chrome → Menu → "Install app" for the best experience.');
   }
 }
-
 function showInstallTip(msg) {
   const el = $('installTip');
   el.innerHTML = `<span>${msg}</span><button type="button" aria-label="Dismiss">✕</button>`;
@@ -66,13 +69,91 @@ function showInstallTip(msg) {
   el.querySelector('button').addEventListener('click', () => el.classList.add('hidden'));
 }
 
-// ---- Tabs ----
-function showTab(name) {
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
-  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${name}`));
-  if (name === 'history') renderHistory();
+// ---- Multi-Screen Navigation ----
+function showScreen(name) {
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('hidden', p.id !== `screen-${name}`));
+  if (name === 'progress') renderHistory();
 }
-document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+document.querySelectorAll('.nav-btn').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.screen)));
+
+// ---- Profiles ----
+async function loadProfiles() {
+  profiles = await listProfiles().catch(() => []);
+  const savedId = +localStorage.getItem('hoopcoach_active_profile');
+  activeProfile = profiles.find((p) => p.id === savedId) || profiles[0] || null;
+  renderProfiles();
+  updateActivePill();
+}
+
+function updateActivePill() {
+  const el = $('activePlayerPill');
+  if (!activeProfile) { el.textContent = 'Pick or add a player'; return; }
+  el.textContent = `${activeProfile.avatar} ${activeProfile.name} (Age ${activeProfile.age}) · Size ${activeProfile.ballSize}`;
+}
+
+function renderProfiles() {
+  const el = $('profileList');
+  if (!profiles.length) {
+    el.innerHTML = '<p class="muted">No players yet — add your first player below!</p>';
+    return;
+  }
+  el.innerHTML = profiles.map((p) => `
+    <div class="profile-card ${activeProfile?.id === p.id ? 'active' : ''}" data-id="${p.id}">
+      <button type="button" class="pdel" title="Remove">✕</button>
+      <div class="pav">${p.avatar}</div>
+      <div class="pname">${p.name}</div>
+      <div class="pmeta">Age ${p.age} · Size ${p.ballSize}${p.height ? ' · ' + p.height : ''}</div>
+    </div>
+  `).join('');
+  el.querySelectorAll('.profile-card').forEach((c) => c.addEventListener('click', (e) => {
+    if (e.target.classList.contains('pdel')) return;
+    activeProfile = profiles.find((p) => p.id === +c.dataset.id);
+    localStorage.setItem('hoopcoach_active_profile', activeProfile.id);
+    renderProfiles();
+    updateActivePill();
+    showScreen('play');
+  }));
+  el.querySelectorAll('.pdel').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const id = +e.target.closest('.profile-card').dataset.id;
+    await deleteProfile(id);
+    await loadProfiles();
+  }));
+}
+
+document.querySelectorAll('#avatarPicker .av').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#avatarPicker .av').forEach((x) => x.classList.remove('active'));
+  b.classList.add('active');
+  selectedAvatar = b.dataset.av;
+}));
+
+$('profileForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const p = {
+    id: Date.now(),
+    createdAt: Date.now(),
+    name: $('pName').value.trim(),
+    avatar: selectedAvatar,
+    age: +$('pAge').value || 10,
+    ballSize: +$('pBallSize').value || 5,
+    height: $('pHeight').value.trim(),
+    weight: $('pWeight').value.trim(),
+  };
+  await saveProfile(p);
+  localStorage.setItem('hoopcoach_active_profile', p.id);
+  $('profileForm').reset();
+  await loadProfiles();
+  showScreen('play');
+});
+
+// ---- Drill Cards ----
+document.querySelectorAll('.drill-card').forEach((c) => c.addEventListener('click', () => {
+  document.querySelectorAll('.drill-card').forEach((x) => x.classList.remove('active'));
+  c.classList.add('active');
+  selectedDrill = c.dataset.drill;
+  $('hudScoreBox').classList.toggle('hidden', selectedDrill !== 'targets');
+}));
 
 // ---- Tracker & Camera ----
 async function ensureTracker() {
@@ -80,12 +161,11 @@ async function ensureTracker() {
   const poseEvery = +$('poseEvery').value;
   if (tracker && tracker.mode === mode && tracker.poseEvery === poseEvery) return tracker;
   $('btnStart').disabled = true;
-  log('Loading AI models (cached offline after first load)…');
+  log('Loading AI models (first time takes a few seconds, then cached)…');
   tracker = new Tracker({ mode, poseEvery, log });
   await tracker.init();
   $('btnStart').disabled = false;
-  const bDesc = tracker.delegates.ball ? `D-FINE (${tracker.delegates.ball})` : 'Motion/Color';
-  log(`Ready (${bDesc} + ${tracker.delegates.pose || 'no'} pose). Tap Start Camera.`);
+  log('Ready! Tap Start Camera.');
   return tracker;
 }
 
@@ -115,11 +195,8 @@ function stopAll() {
 
 function scheduleNextFrame() {
   if (!running) return;
-  if ('requestVideoFrameCallback' in video) {
-    video.requestVideoFrameCallback(onFrame);
-  } else {
-    requestAnimationFrame(() => onFrame(performance.now()));
-  }
+  if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(onFrame);
+  else requestAnimationFrame(() => onFrame());
 }
 
 function startLoop() {
@@ -129,10 +206,14 @@ function startLoop() {
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   overlay.width = vw; overlay.height = vh;
   stage.style.aspectRatio = `${vw} / ${vh}`;
-  analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: $('drill').value });
+  analyzer = new DribbleAnalyzer({
+    aspect: vw / vh,
+    drill: selectedDrill,
+    ballSize: activeProfile?.ballSize || 5,
+  });
   $('btnRecord').disabled = false;
   updateLockBadge();
-  log('Live! Pro AI auto-detects the ball (or tap the ball once to lock faster).');
+  log('Live! Tap the basketball once on screen to lock its colour, then tap Start Drill.');
   scheduleNextFrame();
 }
 
@@ -141,12 +222,10 @@ function updateLockBadge() {
   if (!tracker) return;
   if (tracker.color.locked) {
     const t = tracker.color.target;
-    el.textContent = tracker.lastAiBall ? 'AI + Color Locked ✅' : 'Ball Locked ✅';
-    el.className = 'lock-badge locked';
+    el.textContent = 'Ball Locked ✅';
     el.style.borderColor = `hsl(${t.h}, 85%, 55%)`;
   } else {
     el.textContent = tracker.dfine ? 'AI Searching… (or tap ball)' : 'Tap ball to lock';
-    el.className = 'lock-badge';
     el.style.borderColor = '';
   }
 }
@@ -154,6 +233,7 @@ function updateLockBadge() {
 $('videoFile').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  showScreen('play');
   stopAll();
   await ensureTracker();
   video.src = URL.createObjectURL(file);
@@ -174,24 +254,46 @@ overlay.addEventListener('click', (e) => {
   const ny = (e.clientY - r.top) / r.height;
   const t = tracker.color.sampleAt(video, video.videoWidth, video.videoHeight, nx, ny);
   updateLockBadge();
-  if (t) log(`Ball colour locked (H:${t.h}°). Now tap Start Drill!`);
+  if (t) { chime(740, 70); log('Ball locked! Tap Start Drill when ready.'); }
 });
+
+function spawnTarget() {
+  const side = arTarget?.side === 'L' ? 'R' : 'L';
+  arTarget = { side, x: side === 'L' ? 0.28 : 0.72, y: 0.68 + (Math.random() - 0.5) * 0.14, r: 0.09 };
+}
 
 function beginDrill() {
   if (!running) return;
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-  analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: $('drill').value });
+  analyzer = new DribbleAnalyzer({
+    aspect: vw / vh,
+    drill: selectedDrill,
+    ballSize: activeProfile?.ballSize || 5,
+  });
   recordedFrames = [];
+  targetScore = 0;
+  warnedTenSec = false;
+  if (selectedDrill === 'targets') spawnTarget();
+  else arTarget = null;
+  $('hudTargetScore').textContent = '0';
+
   recording = true;
   recStart = performance.now();
   $('btnRecord').textContent = 'Stop Drill';
   $('btnRecord').classList.add('recording');
+  chime(880, 120);
+  speak('Go!', $('voiceOn').checked, 0);
+
   const limit = +$('duration').value * 1000;
   clearInterval(recTimer);
   recTimer = setInterval(() => {
     const elapsed = performance.now() - recStart;
     const rem = limit > 0 ? Math.max(0, Math.ceil((limit - elapsed) / 1000)) : Math.floor(elapsed / 1000);
     $('hudTime').textContent = `${rem}s`;
+    if (limit > 0 && rem <= 10 && rem > 0 && !warnedTenSec) {
+      warnedTenSec = true;
+      speak('10 seconds left!', $('voiceOn').checked, 0);
+    }
     if (limit > 0 && elapsed >= limit) finishDrill();
   }, 200);
 }
@@ -199,16 +301,27 @@ function beginDrill() {
 async function finishDrill() {
   recording = false;
   clearInterval(recTimer);
+  arTarget = null;
   $('btnRecord').textContent = 'Start Drill';
   $('btnRecord').classList.remove('recording');
   if (stage.classList.contains('expanded')) toggleExpand();
   if (!analyzer) return;
+
+  chime(523, 180);
   const dur = stream ? performance.now() - recStart : (video.duration ? video.duration * 1000 : performance.now() - recStart);
-  const summary = analyzer.summarize(dur);
-  const feedback = buildFeedback(summary, analyzer.drill);
+  const summary = analyzer.summarize(dur, selectedDrill === 'targets' ? targetScore : null);
+  const past = await listSessions(activeProfile?.id || null).catch(() => []);
+  const sameDrill = past.filter((x) => x.drill === analyzer.drill);
+  const prevBest = sameDrill.length ? Math.max(...sameDrill.map((x) => x.summary.dribbles)) : null;
+  const feedback = buildFeedback(summary, analyzer.drill, activeProfile?.age || 10, prevBest);
+
   const session = {
     id: Date.now(),
     date: new Date().toISOString(),
+    profileId: activeProfile?.id || null,
+    playerName: activeProfile?.name || 'Guest',
+    playerAge: activeProfile?.age || 10,
+    ballSize: activeProfile?.ballSize || 5,
     drill: analyzer.drill,
     mode: tracker.mode,
     delegates: tracker.delegates,
@@ -219,8 +332,8 @@ async function finishDrill() {
     frames: recordedFrames,
   };
   await saveSession(session).catch(() => {});
-  renderResults(session);
-  showTab('results');
+  renderResults(session, prevBest);
+  showScreen('progress');
 }
 
 function toggleExpand() {
@@ -245,7 +358,24 @@ function onFrame() {
 
     const { ball, pose, src } = tracker.process(video, ts);
     const tRel = recording ? (stream ? now - recStart : video.currentTime * 1000) : now;
-    analyzer.push({ t: tRel, ball, pose });
+    const events = analyzer.push({ t: tRel, ball, pose });
+
+    // AR Target hit check
+    if (recording && arTarget && ball) {
+      if (Math.hypot(ball.x - arTarget.x, ball.y - arTarget.y) < arTarget.r + Math.max(0.03, ball.r)) {
+        targetScore++;
+        $('hudTargetScore').textContent = targetScore;
+        chime(988, 80);
+        spawnTarget();
+      }
+    }
+
+    // Live Voice Coach cues during recording
+    if (recording && $('voiceOn').checked && events.some((ev) => ev.type === 'bounce')) {
+      const lastD = analyzer.dribbles[analyzer.dribbles.length - 1];
+      if (lastD?.heightRatio > 1.2) speak('Lower!', true, 5000);
+      else if (lastD?.knee > 168) speak('Bend your knees!', true, 7000);
+    }
 
     if (recording) {
       recordedFrames.push({
@@ -283,6 +413,13 @@ function drawOverlay(ball, pose, src) {
       ctx.setLineDash([]);
     }
   }
+  if (arTarget) {
+    ctx.strokeStyle = '#22c55e';
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(arTarget.x * W, arTarget.y * H, arTarget.r * W, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+  }
   if (ball) {
     ctx.strokeStyle = src === 'ai' ? '#22c55e' : '#f97316';
     ctx.lineWidth = Math.max(3, W / 140);
@@ -295,21 +432,30 @@ function updateHud() {
   $('hudCount').textContent = ds.length;
   $('hudL').textContent = ds.filter((d) => d.hand === 'L').length;
   $('hudR').textContent = ds.filter((d) => d.hand === 'R').length;
-  $('hudFps').textContent = `${fpsTimes.length} fps`;
+  $('hudFps').textContent = `${fpsTimes.length}`;
+  const fb = $('frameBadge');
+  fb.textContent = analyzer.framingOk ? 'Body framed ✅' : (analyzer.poseFrames ? 'Step back to show feet' : 'Looking for player…');
 }
 
-function renderResults(s) {
+function renderResults(s, prevBest = null) {
   const sum = s.summary;
+  const pbTxt = prevBest != null
+    ? (sum.dribbles > prevBest ? `🏆 New Best! (+${sum.dribbles - prevBest})` : `Best: ${prevBest}`)
+    : 'First run!';
   $('resultsBody').innerHTML = `
+    <div class="hero-banner">
+      <div><strong>${s.playerName}</strong> · ${s.drill.toUpperCase()} (${BALL_SIZES[s.ballSize]?.label.split(' ')[0] || 'Size 5'})<div class="muted">${pbTxt}</div></div>
+      <div style="font-size:1.5rem;font-weight:800">${sum.dribbles} 🏀</div>
+    </div>
     <div class="stat-grid">
-      <div class="stat"><div class="v">${sum.dribbles}</div><div class="l">Dribbles (${sum.durationSec}s)</div></div>
       <div class="stat"><div class="v">${sum.perSec}</div><div class="l">Dribbles / sec</div></div>
       <div class="stat"><div class="v">${sum.left.count} / ${sum.right.count}</div><div class="l">Left / Right</div></div>
-      <div class="stat"><div class="v">${sum.avgHeight != null ? Math.round(sum.avgHeight * 100) + '%' : '—'}</div><div class="l">Height vs Waist</div></div>
-      <div class="stat"><div class="v">${sum.avgKnee != null ? sum.avgKnee + '°' : '—'}</div><div class="l">Knee Angle</div></div>
+      <div class="stat"><div class="v">${sum.avgHeightCm != null ? sum.avgHeightCm + ' cm' : '—'}</div><div class="l">Bounce Height</div></div>
+      <div class="stat"><div class="v">${sum.avgSpeedMps != null ? sum.avgSpeedMps + ' m/s' : '—'}</div><div class="l">Ball Speed</div></div>
+      <div class="stat"><div class="v">${sum.moves?.crossover || 0} / ${sum.moves?.between_legs || 0}</div><div class="l">Cross / BTL</div></div>
       <div class="stat"><div class="v">${sum.ballCoverage}%</div><div class="l">Ball Tracked</div></div>
     </div>
-    <h3>Coaching Feedback</h3>
+    <h3>Coach Tips</h3>
     <div class="fb-list">
       ${s.feedback.map((f) => `<div class="fb fb-${f.level}"><strong>${f.title}</strong><p>${f.detail}</p></div>`).join('')}
     </div>
@@ -324,14 +470,14 @@ function exportSession(s) {
   const blob = new Blob([JSON.stringify(s)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `hoopcoach-${s.drill}-${new Date(s.id).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+  a.download = `hoopcoach-${s.playerName}-${s.drill}-${new Date(s.id).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
   a.click();
 }
 
 async function renderHistory() {
-  const list = await listSessions();
+  const list = await listSessions(activeProfile?.id || null).catch(() => []);
   const el = $('historyList');
-  if (!list.length) { el.innerHTML = '<p class="muted">No saved drills yet.</p>'; return; }
+  if (!list.length) { el.innerHTML = '<p class="muted">No saved drills for this player yet.</p>'; return; }
   el.innerHTML = list.map((s) => `
     <div class="hist-item" data-id="${s.id}">
       <div><strong>${s.drill.toUpperCase()}</strong> · ${s.summary.dribbles} dribbles (${s.summary.durationSec}s) · ${s.summary.ballCoverage}% tracked
@@ -345,10 +491,12 @@ async function renderHistory() {
   `).join('');
   el.querySelectorAll('.view').forEach((b) => b.addEventListener('click', async (e) => {
     const s = await getSession(+e.target.closest('.hist-item').dataset.id);
-    if (s) { renderResults(s); showTab('results'); }
+    if (s) renderResults(s);
   }));
   el.querySelectorAll('.del').forEach((b) => b.addEventListener('click', async (e) => {
     await deleteSession(+e.target.closest('.hist-item').dataset.id);
     renderHistory();
   }));
 }
+
+loadProfiles();

@@ -66,10 +66,13 @@ flowchart TD
 
 ## 3. Pending Features & Roadmap
 
-### Phase 1.5 — Real-Device Tuning (Next Up)
-- [ ] **Real-world calibration:** Collect 3–5 exported JSON sessions from your Android phone and old iPad to tune `hyst`, `minAmp`, and `NORMS` thresholds for real kids' height, lighting, and ball speed.
-- [ ] **Framing / Setup Check:** Pre-drill visual box confirming full body + floor are visible before starting the timer.
-- [ ] **Audio Cues:** Optional Web Speech / beep cues during drills so kids don't have to stare at the screen.
+### Tier 1 — Kid-Friendly Multi-Screen & Virtual Ruler (v1.0 Complete)
+- [x] **Multi-Kid Profiles:** Local profile cards (Name, Avatar, Age, Height, Weight, Ball Size 3–7) with Personal Best tracking.
+- [x] **Ball-Size Virtual Ruler:** Converts bounce height to `cm` and ball speed to `m/s` using Size 3–7 diameters.
+- [x] **Spoken AI Voice Coach:** Web Speech API + chimes (`"Go!"`, `"Lower!"`, `"Bend your knees!"`, `"10 seconds left!"`).
+- [x] **AR Target Game:** Interactive glowing left/right targets on screen.
+- [x] **Dribble Move Classifier & Fatigue Check:** Tags `pound`, `crossover`, `between_legs`, plus 1st-half vs 2nd-half speed drop-off and streak-aware rhythm.
+- [x] **Pre-Drill Framing Check & Kid-Friendly 4-Screen Nav:** Players / Play / Progress / Parent Settings.
 
 ### Phase 2 — Dribble Move Recognition
 - [ ] **Move Classification:** Distinguish **Pound**, **Crossover**, **Between-the-Legs** (ball passing between ankle keypoints), and **Behind-the-Back** (ball occluded behind hip midline).

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>HoopCoach — Dribble Tracker</title>
+  <title>HoopCoach — Kids Basketball Trainer</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -14,40 +14,74 @@
 </head>
 <body>
   <header>
-    <h1>🏀 HoopCoach <span class="badge">PWA v0.3</span></h1>
-    <nav>
-      <button id="btnInstall" class="btn small primary hidden" type="button">Install App</button>
-      <button class="tab active" data-tab="train">Train</button>
-      <button class="tab" data-tab="results">Results</button>
-      <button class="tab" data-tab="history">History</button>
-    </nav>
+    <div class="brand">
+      <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
+      <div>
+        <h1>HoopCoach <span class="badge">v1.0</span></h1>
+        <div id="activePlayerPill" class="sub-pill">No player selected</div>
+      </div>
+    </div>
+    <button id="btnInstall" class="btn small primary hidden" type="button">Install App</button>
   </header>
 
   <main>
     <div id="installTip" class="install-tip hidden"></div>
 
-    <section id="tab-train" class="panel">
-      <div class="controls">
-        <select id="drill" aria-label="Drill">
-          <option value="free">Free Dribble</option>
-          <option value="right">Right Hand</option>
-          <option value="left">Left Hand</option>
-          <option value="crossover">Crossovers</option>
-        </select>
-        <select id="duration" aria-label="Duration">
+    <!-- SCREEN 1: PLAYERS -->
+    <section id="screen-players" class="panel">
+      <h2 class="screen-title">Who's Playing Today?</h2>
+      <p class="muted">Pick your player card so HoopCoach knows your age and ball size.</p>
+      <div id="profileList" class="profile-grid"></div>
+
+      <div class="card form-card">
+        <h3>+ Add a New Player</h3>
+        <form id="profileForm" class="profile-form">
+          <div class="avatar-row" id="avatarPicker">
+            <button type="button" class="av active" data-av="🦊">🦊</button>
+            <button type="button" class="av" data-av="🦁">🦁</button>
+            <button type="button" class="av" data-av="🐼">🐼</button>
+            <button type="button" class="av" data-av="🐸">🐸</button>
+            <button type="button" class="av" data-av="🚀">🚀</button>
+            <button type="button" class="av" data-av="⚡">⚡</button>
+            <button type="button" class="av" data-av="🏀">🏀</button>
+            <button type="button" class="av" data-av="🔥">🔥</button>
+          </div>
+          <div class="form-grid">
+            <label>Name *<input id="pName" required placeholder="e.g. Leo" maxlength="24" /></label>
+            <label>Age *<input id="pAge" type="number" min="4" max="99" value="9" required /></label>
+            <label>Ball Size *
+              <select id="pBallSize">
+                <option value="3">Size 3 — Mini Practice (18 cm)</option>
+                <option value="4">Size 4 — Junior (20.7 cm)</option>
+                <option value="5" selected>Size 5 — Youth 27.5" (22 cm)</option>
+                <option value="6">Size 6 — Intermediate 28.5" (23.1 cm)</option>
+                <option value="7">Size 7 — Official 29.5" (24 cm)</option>
+              </select>
+            </label>
+            <label>Height (optional)<input id="pHeight" placeholder="e.g. 4'6&quot; or 137 cm" /></label>
+            <label>Weight (optional)<input id="pWeight" placeholder="e.g. 72 lbs" /></label>
+          </div>
+          <button type="submit" class="btn primary full">Save &amp; Play</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- SCREEN 2: PLAY / DRILLS -->
+    <section id="screen-play" class="panel hidden">
+      <div class="drill-strip" id="drillCards">
+        <button type="button" class="drill-card active" data-drill="free"><span>🏀</span><strong>Free Play</strong><small>Any move</small></button>
+        <button type="button" class="drill-card" data-drill="right"><span>👉</span><strong>Right Hand</strong><small>Power pounds</small></button>
+        <button type="button" class="drill-card" data-drill="left"><span>👈</span><strong>Left Hand</strong><small>Weak hand</small></button>
+        <button type="button" class="drill-card" data-drill="crossover"><span>⚡</span><strong>Crossovers</strong><small>Switch fast</small></button>
+        <button type="button" class="drill-card" data-drill="targets"><span>🎯</span><strong>Target Game</strong><small>Hit circles!</small></button>
+      </div>
+
+      <div class="setup-bar">
+        <span>📏 Prop phone <b>6–8 ft</b> away · Show <b>head to shoes</b> · Tap ball once</span>
+        <select id="duration" aria-label="Time">
           <option value="30">30s</option>
           <option value="60">60s</option>
           <option value="0">Free</option>
-        </select>
-        <select id="mode" aria-label="Tracking Mode">
-          <option value="dfine">Pro AI (D-FINE + Pose)</option>
-          <option value="fast">Fast (Pose + Motion/Color)</option>
-          <option value="color">Color Only (Old Devices)</option>
-        </select>
-        <select id="poseEvery" aria-label="Pose Rate">
-          <option value="2">Pose: Every 2nd (faster)</option>
-          <option value="1">Pose: Every frame</option>
-          <option value="0">Pose: Off (fastest)</option>
         </select>
       </div>
 
@@ -57,31 +91,78 @@
         <div class="hud">
           <div><span id="hudCount">0</span><small>DRIBBLES</small></div>
           <div><span id="hudL">0</span>/<span id="hudR">0</span><small>L / R</small></div>
+          <div id="hudScoreBox" class="hidden"><span id="hudTargetScore">0</span><small>TARGETS</small></div>
           <div><span id="hudTime">30s</span><small>TIME</small></div>
-          <div><span id="hudFps">0 fps</span><small>SPEED</small></div>
+          <div><span id="hudFps">0</span><small>FPS</small></div>
         </div>
-        <div id="lockBadge" class="lock-badge">Auto / Tap ball</div>
+        <div id="frameBadge" class="frame-badge">Waiting for camera</div>
+        <div id="lockBadge" class="lock-badge">Tap ball to lock</div>
         <button id="btnExpand" class="expand-btn" type="button">Expand</button>
       </div>
 
-      <p id="status" class="status">Ready. Tap Start Camera, prop phone ~6–8 ft away, and dribble!</p>
+      <p id="status" class="status">Tap Start Camera to begin!</p>
 
       <div class="actions">
         <button id="btnStart" class="btn">Start Camera</button>
         <button id="btnFlip" class="btn">Flip</button>
         <button id="btnRecord" class="btn primary" disabled>Start Drill</button>
-        <label class="btn file-btn">Test Video<input id="videoFile" type="file" accept="video/*" hidden /></label>
       </div>
     </section>
 
-    <section id="tab-results" class="panel hidden">
-      <div id="resultsBody"><p class="muted">Complete a drill to see stats, coaching feedback, and JSON export.</p></div>
-    </section>
-
-    <section id="tab-history" class="panel hidden">
+    <!-- SCREEN 3: PROGRESS (RESULTS + HISTORY) -->
+    <section id="screen-progress" class="panel hidden">
+      <div id="resultsBody"><p class="muted">Finish a drill to see your score, badges, and coaching tips!</p></div>
+      <h3 class="mt">Past Sessions</h3>
       <div id="historyList"></div>
     </section>
+
+    <!-- SCREEN 4: PARENT / SETTINGS -->
+    <section id="screen-settings" class="panel hidden">
+      <h2 class="screen-title">Parent &amp; Coach Settings</h2>
+      <div class="card">
+        <div class="setting-row">
+          <div><strong>Tracking Mode</strong><div class="muted">Fast mode starts in ~2–4s and runs smoothly on phones &amp; old iPads.</div></div>
+          <select id="mode">
+            <option value="fast" selected>Fast (Pose + Motion/Color)</option>
+            <option value="dfine">Pro AI (D-FINE + Pose, slower start)</option>
+            <option value="color">Color Only (Oldest iPads)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div><strong>Body Tracking Speed</strong><div class="muted">Every 2nd frame gives higher FPS with great accuracy.</div></div>
+          <select id="poseEvery">
+            <option value="2" selected>Every 2nd frame (Recommended)</option>
+            <option value="1">Every frame</option>
+            <option value="0">Off (Fastest)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div><strong>Voice Coach</strong><div class="muted">Speaks short tips ("Lower!", "Bend knees!") so kids keep eyes up.</div></div>
+          <label class="switch"><input id="voiceOn" type="checkbox" checked /><span>On</span></label>
+        </div>
+        <div class="setting-row">
+          <div><strong>Test with Recorded Video</strong><div class="muted">Upload a clip from your phone to test without standing in front of it.</div></div>
+          <label class="btn small file-btn">Choose Video<input id="videoFile" type="file" accept="video/*" hidden /></label>
+        </div>
+      </div>
+
+      <div class="card mt">
+        <h3>How Our Free Open-Source Science Works</h3>
+        <ul class="science-list">
+          <li><b>100% On-Device &amp; Private:</b> Powered by open-source <b>MediaPipe Pose</b> (Apache-2.0) and our custom Motion/Colour tracker — no video ever leaves your phone.</li>
+          <li><b>Ball-Size Virtual Ruler:</b> Using your chosen ball size (Size 3–7), we convert pixels into real <b>dribble height (cm)</b> and <b>speed (m/s)</b> automatically.</li>
+          <li><b>Age-Adapted Coaching:</b> Expectations adjust gently for ages 6–8, 9–12, and 13+ based on youth coaching guidelines (waist-level dribble, athletic knee bend, weak-hand balance, and fatigue drop-off).</li>
+        </ul>
+      </div>
+    </section>
   </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-screen="players"><span>👤</span><small>Players</small></button>
+    <button class="nav-btn" data-screen="play"><span>🏀</span><small>Play</small></button>
+    <button class="nav-btn" data-screen="progress"><span>🏆</span><small>Progress</small></button>
+    <button class="nav-btn" data-screen="settings"><span>⚙️</span><small>Parents</small></button>
+  </nav>
 
   <script type="module" src="./js/app.js"></script>
 </body>

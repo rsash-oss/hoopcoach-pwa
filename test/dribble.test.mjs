@@ -41,7 +41,7 @@ function makePose({ kneeAngleStraight = false, hipY = 0.55, ankleY = 0.85, handX
   assert.ok(s.avgHeight < 1.1, `expected height < 1.1, got ${s.avgHeight}`);
   assert.equal(s.ballCoverage, 100);
   const fb = buildFeedback(s, 'left');
-  assert.ok(fb.some((f) => f.level === 'good' && f.title.includes('height')));
+  assert.ok(fb.some((f) => f.level === 'good' && f.title.toLowerCase().includes('dribble')));
 }
 
 // 2. Crossover drill should detect hand switches

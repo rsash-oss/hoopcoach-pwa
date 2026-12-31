@@ -1,4 +1,4 @@
-const CACHE = 'hoopcoach-v3';
+const CACHE = 'hoopcoach-v4';
 // Only pre-cache the small app shell on install so SW registration never fails
 // on slow mobile connections; large WASM/ONNX/task models are cached on first fetch.
 const SHELL = [
@@ -12,6 +12,7 @@ const SHELL = [
   './js/tracker.js',
   './js/dfineDetector.js',
   './js/colorTracker.js',
+  './js/audio.js',
   './js/storage.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

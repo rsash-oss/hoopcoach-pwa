@@ -1,72 +1,93 @@
-// Rule-based coaching feedback (v0 heuristics).
-// Thresholds are deliberately generous ranges based on common coaching
-// guidance, NOT medical/biomechanical truth. They are meant to be tuned once
-// we look at real session data from your kids.
+// Age-aware, kid-friendly coaching feedback grounded in coaching norms.
+// Adjusts expectations gently for ages 6-8, 9-12, and 13+.
 
-export const NORMS = {
-  maxHeightRatio: 1.1,   // 1.0 = ball apex at hip/waist height. Coaches: "dribble at or below the waist".
-  weakHandRatio: 0.8,    // weak hand should reach >= 80% of strong hand speed/volume
-  maxRhythmCV: 0.25,     // bounce-to-bounce time variation; lower = steadier rhythm
-  maxKneeAngle: 160,     // ~180 = straight legs; athletic stance is clearly bent
-  maxHeadDownPct: 50,    // experimental: % of frames with head tilted down
-  minBallCoverage: 70,   // below this the numbers aren't trustworthy
-};
+export function normsForAge(age = 10) {
+  if (age <= 8) {
+    return { maxHeightRatio: 1.25, weakHandRatio: 0.65, maxRhythmCV: 0.35, maxKneeAngle: 168, minBallCoverage: 65 };
+  }
+  if (age <= 12) {
+    return { maxHeightRatio: 1.12, weakHandRatio: 0.75, maxRhythmCV: 0.32, maxKneeAngle: 162, minBallCoverage: 70 };
+  }
+  return { maxHeightRatio: 1.05, weakHandRatio: 0.82, maxRhythmCV: 0.28, maxKneeAngle: 156, minBallCoverage: 70 };
+}
 
-export function buildFeedback(s, drill = 'free') {
+export function buildFeedback(s, drill = 'free', age = 10, prevBest = null) {
+  const N = normsForAge(age);
   const out = []; // {level: 'good'|'tip'|'warn', title, detail}
-  if (s.ballCoverage < NORMS.minBallCoverage) {
+
+  if (prevBest != null && s.dribbles > prevBest) {
+    out.push({
+      level: 'good',
+      title: `New Personal Best! (+${s.dribbles - prevBest} dribbles)`,
+      detail: `You beat your old record of ${prevBest} dribbles. Way to work!`,
+    });
+  }
+
+  if (s.ballCoverage < N.minBallCoverage) {
     out.push({
       level: 'warn',
-      title: `Ball only tracked in ${s.ballCoverage}% of frames`,
-      detail: 'Stats below may be off. Try brighter light, plain background, and keep the whole body + ball in frame.',
+      title: `Camera lost the ball sometimes (${s.ballCoverage}%)`,
+      detail: 'Try brighter light and tap the ball once on screen before starting.',
     });
   }
   if (s.dribbles < 5) {
-    out.push({ level: 'warn', title: 'Too few dribbles detected to analyse', detail: 'Try a longer set (30s+) facing the camera.' });
+    out.push({ level: 'warn', title: 'Need a few more dribbles!', detail: 'Try a 30-second drill standing 6–8 feet back.' });
     return out;
   }
 
   if (s.avgHeight != null) {
-    if (s.avgHeight > NORMS.maxHeightRatio)
-      out.push({ level: 'tip', title: 'Dribble is above the waist', detail: `Average top of dribble is ${Math.round(s.avgHeight * 100)}% of waist height. Push the ball harder and keep it at or below the waist for control.` });
-    else
-      out.push({ level: 'good', title: 'Good dribble height', detail: `Average top of dribble is ${Math.round(s.avgHeight * 100)}% of waist height.` });
+    const cmTxt = s.avgHeightCm ? ` (~${s.avgHeightCm} cm)` : '';
+    if (s.avgHeight > N.maxHeightRatio) {
+      out.push({
+        level: 'tip',
+        title: 'Keep the ball a little lower',
+        detail: `Your bounces reached ${Math.round(s.avgHeight * 100)}% of waist height${cmTxt}. Push the ball down below your waist so defenders can't steal it!`,
+      });
+    } else {
+      out.push({
+        level: 'good',
+        title: 'Awesome low dribble!',
+        detail: `You kept the ball at ${Math.round(s.avgHeight * 100)}% of waist height${cmTxt}.`,
+      });
+    }
   }
 
   const L = s.left, R = s.right;
-  if (drill === 'free' || drill === 'crossover') {
-    if (L.count + R.count >= 10) {
-      const strong = L.count >= R.count ? L : R, weak = L.count >= R.count ? R : L;
-      const weakName = L.count >= R.count ? 'right' : 'left';
-      if (weak.count < strong.count * NORMS.weakHandRatio)
-        out.push({ level: 'tip', title: `Use your ${weakName} hand more`, detail: `${weak.count} vs ${strong.count} dribbles. Add a 30s ${weakName}-hand pound drill every session.` });
-      else out.push({ level: 'good', title: 'Balanced hand usage', detail: `Left ${L.count} / Right ${R.count}.` });
+  if ((drill === 'free' || drill === 'crossover' || drill === 'targets') && L.count + R.count >= 10) {
+    const strong = L.count >= R.count ? L : R, weak = L.count >= R.count ? R : L;
+    const weakName = L.count >= R.count ? 'right' : 'left';
+    if (weak.count < strong.count * N.weakHandRatio) {
+      out.push({
+        level: 'tip',
+        title: `Give your ${weakName} hand more turns`,
+        detail: `${weak.count} vs ${strong.count} dribbles. Try a quick 30s ${weakName}-hand drill next!`,
+      });
+    } else {
+      out.push({ level: 'good', title: 'Great two-hand balance!', detail: `Left ${L.count} / Right ${R.count}.` });
     }
   }
-  if (L.perSec && R.perSec) {
-    const slow = L.perSec < R.perSec ? 'left' : 'right';
-    const ratio = Math.min(L.perSec, R.perSec) / Math.max(L.perSec, R.perSec);
-    if (ratio < NORMS.weakHandRatio)
-      out.push({ level: 'tip', title: `${slow[0].toUpperCase() + slow.slice(1)} hand is ${Math.round((1 - ratio) * 100)}% slower`, detail: 'Do quick low pound dribbles with that hand to build speed.' });
-  }
-  if (drill === 'right' && L.count > R.count * 0.2)
-    out.push({ level: 'tip', title: 'Left hand crept in', detail: `This was a right-hand drill but ${L.count} dribbles looked left-handed.` });
-  if (drill === 'left' && R.count > L.count * 0.2)
-    out.push({ level: 'tip', title: 'Right hand crept in', detail: `This was a left-hand drill but ${R.count} dribbles looked right-handed.` });
-  if (drill === 'crossover' && s.crossovers < s.dribbles * 0.5)
-    out.push({ level: 'tip', title: 'Fewer crossovers than expected', detail: `${s.crossovers} hand switches in ${s.dribbles} dribbles. Every bounce should switch hands.` });
+
+  if (drill === 'right' && L.count > R.count * 0.25)
+    out.push({ level: 'tip', title: 'Left hand snuck in!', detail: `Try keeping all bounces on your right hand (${R.count} right / ${L.count} left).` });
+  if (drill === 'left' && R.count > L.count * 0.25)
+    out.push({ level: 'tip', title: 'Right hand snuck in!', detail: `Try keeping all bounces on your left hand (${L.count} left / ${R.count} right).` });
 
   if (s.rhythmCV != null) {
-    if (s.rhythmCV > NORMS.maxRhythmCV)
-      out.push({ level: 'tip', title: 'Rhythm is uneven', detail: `Bounce timing varies by ${Math.round(s.rhythmCV * 100)}%. Try to keep a steady beat (count out loud or use music).` });
-    else out.push({ level: 'good', title: 'Steady rhythm', detail: `Bounce timing varies by only ${Math.round(s.rhythmCV * 100)}%.` });
+    if (s.rhythmCV > N.maxRhythmCV)
+      out.push({ level: 'tip', title: 'Smooth out your rhythm', detail: 'Try counting "1-2-3-4" out loud to keep every bounce on the same beat.' });
+    else
+      out.push({ level: 'good', title: 'Super steady beat!', detail: 'Your dribble timing stayed very consistent.' });
   }
+
   if (s.avgKnee != null) {
-    if (s.avgKnee > NORMS.maxKneeAngle)
-      out.push({ level: 'tip', title: 'Standing too tall', detail: `Average knee angle ${s.avgKnee}° (180° = straight). Bend the knees and get low in an athletic stance.` });
-    else out.push({ level: 'good', title: 'Nice athletic stance', detail: `Average knee angle ${s.avgKnee}°.` });
+    if (s.avgKnee > N.maxKneeAngle)
+      out.push({ level: 'tip', title: 'Bend your knees more!', detail: 'Drop your hips into a ready basketball stance — it makes you faster.' });
+    else
+      out.push({ level: 'good', title: 'Strong basketball stance!', detail: 'Great knee bend and balance.' });
   }
-  if (s.headDownPct != null && s.headDownPct > NORMS.maxHeadDownPct)
-    out.push({ level: 'tip', title: 'Eyes up! (experimental)', detail: `Head looked down in about ${s.headDownPct}% of frames. Try to look at the camera while dribbling.` });
+
+  if (s.fatigueDropPct != null && s.fatigueDropPct > 18) {
+    out.push({ level: 'tip', title: 'Finished a bit slower', detail: `Speed slowed ${s.fatigueDropPct}% in the second half. Keep pushing through the last 10 seconds!` });
+  }
   return out;
 }
