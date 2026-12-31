@@ -12,7 +12,7 @@ const DRILL_TO_VIDEO = {
   crossover: './assets/demos/vid_crossover.mp4',
   targets: './assets/demos/vid_crossover.mp4',
   two_cross: './assets/demos/vid_two_cross.mp4',
-  inout_cross: './assets/demos/vid_two_cross.mp4',
+  inout_cross: './assets/demos/vid_inout_cross.mp4',
   btl: './assets/demos/vid_btl.mp4',
 };
 
