@@ -17,7 +17,7 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
       <div>
-        <h1>HoopCoach <span class="badge">v1.1</span></h1>
+        <h1>HoopCoach <span class="badge">v1.2</span></h1>
         <div id="activePlayerPill" class="sub-pill">No player selected</div>
       </div>
     </div>
@@ -30,22 +30,14 @@
     <!-- SCREEN 1: PLAYERS -->
     <section id="screen-players" class="panel">
       <h2 class="screen-title">Who's Playing Today?</h2>
-      <p class="muted">Pick your player card so HoopCoach knows your age and ball size.</p>
+      <p class="muted">Pick your player card or create one with your favorite star jersey!</p>
       <div id="profileList" class="profile-grid"></div>
 
       <div class="card form-card">
         <h3>+ Add a New Player</h3>
         <form id="profileForm" class="profile-form">
-          <div class="avatar-row" id="avatarPicker">
-            <button type="button" class="av active" data-av="🦊">🦊</button>
-            <button type="button" class="av" data-av="🦁">🦁</button>
-            <button type="button" class="av" data-av="🐼">🐼</button>
-            <button type="button" class="av" data-av="🐸">🐸</button>
-            <button type="button" class="av" data-av="🚀">🚀</button>
-            <button type="button" class="av" data-av="⚡">⚡</button>
-            <button type="button" class="av" data-av="🏀">🏀</button>
-            <button type="button" class="av" data-av="🔥">🔥</button>
-          </div>
+          <div class="muted" style="margin-bottom:6px;">Pick your Star Jersey Style:</div>
+          <div class="star-grid" id="starPicker"></div>
           <div class="form-grid">
             <label>Name *<input id="pName" required placeholder="e.g. Leo" maxlength="24" /></label>
             <label>Age *<input id="pAge" type="number" min="4" max="99" value="9" required /></label>
@@ -108,23 +100,47 @@
       </div>
     </section>
 
-    <!-- ANIMATED DEMO MODAL -->
+    <!-- PRO COACH DEMO MODAL -->
     <div id="demoModal" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="modal-head">
           <h3 id="demoTitle">🏀 Drill Demo</h3>
           <button id="btnCloseDemo" class="btn small" type="button">✕</button>
         </div>
-        <div class="demo-stage">
-          <canvas id="demoCanvas" width="320" height="240"></canvas>
-          <div id="demoCaption" class="demo-caption">Watch the move!</div>
+
+        <div class="demo-tabs">
+          <button id="tabDemoMove" class="btn small primary" type="button">🎬 Step-by-Step Move</button>
+          <button id="tabDemoGrip" class="btn small" type="button">🖐️ Hand &amp; Finger Grip</button>
         </div>
-        <div class="demo-controls">
-          <button id="btnDemoSlow" class="btn small" type="button">🐢 0.5× Slow-Mo</button>
-          <button id="btnDemoNorm" class="btn small primary" type="button">⚡ 1× Normal</button>
+
+        <div id="demoMovePane">
+          <div class="demo-stage">
+            <img id="demoImg" src="./assets/demos/demo_pound.webp" alt="Drill sequence" />
+            <div id="demoHighlight" class="demo-highlight"></div>
+            <div id="demoCaption" class="demo-caption">1. Ready stance</div>
+          </div>
+          <div class="demo-controls">
+            <button type="button" class="btn small step-btn active" data-step="0">Step 1</button>
+            <button type="button" class="btn small step-btn" data-step="1">Step 2</button>
+            <button type="button" class="btn small step-btn" data-step="2">Step 3</button>
+            <button id="btnDemoSlow" class="btn small" type="button">🐢 0.5×</button>
+            <button id="btnDemoPause" class="btn small" type="button">⏸</button>
+          </div>
+          <p id="demoGoal" class="muted"></p>
+          <ul id="demoCues" class="cue-list"></ul>
         </div>
-        <p id="demoGoal" class="muted"></p>
-        <ul id="demoCues" class="cue-list"></ul>
+
+        <div id="demoGripPane" class="hidden">
+          <div class="demo-stage">
+            <img src="./assets/demos/hand_grip_closeup.webp" alt="Proper dribbling hand grip" />
+          </div>
+          <ul class="cue-list">
+            <li><b>Finger Pads Only:</b> Spread your fingers wide across the ball seams — never slap with a flat palm.</li>
+            <li><b>Air Gap Under Palm:</b> Keep a small space between your palm and the leather for max control.</li>
+            <li><b>Snap the Wrist:</b> Push the ball down with your wrist &amp; fingers, not your whole shoulder.</li>
+          </ul>
+        </div>
+
         <button id="btnDemoGo" class="btn primary full" type="button">Got It — My Turn! (3-2-1)</button>
       </div>
     </div>

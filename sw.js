@@ -1,6 +1,6 @@
-const CACHE = 'hoopcoach-v5';
-// Only pre-cache the small app shell on install so SW registration never fails
-// on slow mobile connections; large WASM/ONNX/task models are cached on first fetch.
+const CACHE = 'hoopcoach-v6';
+// Only pre-cache the lightweight app shell + demo illustrations (~264 KB) on install
+// so SW registration never fails; large WASM/ONNX/task models are cached on first fetch.
 const SHELL = [
   './',
   './index.html',
@@ -9,7 +9,8 @@ const SHELL = [
   './js/app.js',
   './js/dribble.js',
   './js/drills.js',
-  './js/demoAnimator.js',
+  './js/demoViewer.js',
+  './js/stars.js',
   './js/report.js',
   './js/feedback.js',
   './js/tracker.js',
@@ -19,6 +20,13 @@ const SHELL = [
   './js/storage.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './assets/demos/hand_grip_closeup.webp',
+  './assets/demos/demo_pound.webp',
+  './assets/demos/demo_v_dribble.webp',
+  './assets/demos/demo_in_out.webp',
+  './assets/demos/demo_crossover.webp',
+  './assets/demos/demo_two_cross.webp',
+  './assets/demos/demo_btl.webp',
 ];
 
 self.addEventListener('install', (e) => {
@@ -38,7 +46,6 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
 
-  // Large static models/vendor: cache-first
   if (url.pathname.includes('/models/') || url.pathname.includes('/vendor/')) {
     e.respondWith(
       caches.match(e.request).then((cached) => cached || fetch(e.request).then((resp) => {
@@ -52,7 +59,6 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // App shell: network-first so updates arrive immediately, with offline cache fallback
   e.respondWith(
     fetch(e.request)
       .then((resp) => {

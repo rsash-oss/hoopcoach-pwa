@@ -1,7 +1,8 @@
 import { DribbleAnalyzer, KEEP_LANDMARKS, BALL_SIZES } from './dribble.js';
 import { buildFeedback } from './feedback.js';
 import { DRILLS, getDrill } from './drills.js';
-import { DemoAnimator } from './demoAnimator.js';
+import { DemoViewer } from './demoViewer.js';
+import { STARS, getStar, jerseySvg } from './stars.js';
 import { buildPlayerReport } from './report.js';
 import { Tracker } from './tracker.js';
 import { chime, speak } from './audio.js';
@@ -15,12 +16,17 @@ const video = $('video');
 const overlay = $('overlay');
 const stage = $('stage');
 const ctx = overlay.getContext('2d');
-const demoAnim = new DemoAnimator($('demoCanvas'), $('demoCaption'));
+const demoViewer = new DemoViewer({
+  imgEl: $('demoImg'),
+  captionEl: $('demoCaption'),
+  stepEls: [...document.querySelectorAll('.step-btn')],
+  highlightEl: $('demoHighlight'),
+});
 
 let profiles = [];
 let activeProfile = null;
 let selectedDrill = 'free';
-let selectedAvatar = '🦊';
+let selectedStar = 'curry';
 let tracker = null;
 let analyzer = null;
 let stream = null;
@@ -78,7 +84,22 @@ function showScreen(name) {
 }
 document.querySelectorAll('.nav-btn').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.screen)));
 
-// ---- Profiles ----
+// ---- Profiles & NBA Star Jersey Picker ----
+function renderStarPicker() {
+  $('starPicker').innerHTML = STARS.map((s) => `
+    <button type="button" class="star-btn ${s.id === selectedStar ? 'active' : ''}" data-star="${s.id}">
+      ${jerseySvg(s.id, 34)}
+      <b>${s.name}</b>
+      <small>${s.style}</small>
+    </button>
+  `).join('');
+  document.querySelectorAll('.star-btn').forEach((b) => b.addEventListener('click', () => {
+    selectedStar = b.dataset.star;
+    document.querySelectorAll('.star-btn').forEach((x) => x.classList.toggle('active', x.dataset.star === selectedStar));
+  }));
+}
+renderStarPicker();
+
 async function loadProfiles() {
   profiles = await listProfiles().catch(() => []);
   const savedId = +localStorage.getItem('hoopcoach_active_profile');
@@ -88,21 +109,24 @@ async function loadProfiles() {
 }
 function updateActivePill() {
   const el = $('activePlayerPill');
-  el.textContent = activeProfile
-    ? `${activeProfile.avatar} ${activeProfile.name} (Age ${activeProfile.age}) · Size ${activeProfile.ballSize}`
-    : 'Pick or add a player';
+  if (!activeProfile) { el.textContent = 'Pick or add a player'; return; }
+  const st = getStar(activeProfile.starId);
+  el.textContent = `${activeProfile.name} · #${st.num} ${st.name} · Size ${activeProfile.ballSize}`;
 }
 function renderProfiles() {
   const el = $('profileList');
-  if (!profiles.length) { el.innerHTML = '<p class="muted">No players yet — add your first player below!</p>'; return; }
-  el.innerHTML = profiles.map((p) => `
-    <div class="profile-card ${activeProfile?.id === p.id ? 'active' : ''}" data-id="${p.id}">
-      <button type="button" class="pdel" title="Remove">✕</button>
-      <div class="pav">${p.avatar}</div>
-      <div class="pname">${p.name}</div>
-      <div class="pmeta">Age ${p.age} · Size ${p.ballSize}${p.height ? ' · ' + p.height : ''}</div>
-    </div>
-  `).join('');
+  if (!profiles.length) { el.innerHTML = '<p class="muted">No players yet — pick a star jersey and add your player below!</p>'; return; }
+  el.innerHTML = profiles.map((p) => {
+    const st = getStar(p.starId);
+    return `
+      <div class="profile-card ${activeProfile?.id === p.id ? 'active' : ''}" data-id="${p.id}">
+        <button type="button" class="pdel" title="Remove">✕</button>
+        <div>${jerseySvg(st.id, 46)}</div>
+        <div class="pname">${p.name}</div>
+        <div class="pmeta">${st.name} #${st.num} · Age ${p.age} · Size ${p.ballSize}</div>
+      </div>
+    `;
+  }).join('');
   el.querySelectorAll('.profile-card').forEach((c) => c.addEventListener('click', (e) => {
     if (e.target.classList.contains('pdel')) return;
     activeProfile = profiles.find((p) => p.id === +c.dataset.id);
@@ -115,15 +139,11 @@ function renderProfiles() {
     await loadProfiles();
   }));
 }
-document.querySelectorAll('#avatarPicker .av').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('#avatarPicker .av').forEach((x) => x.classList.remove('active'));
-  b.classList.add('active'); selectedAvatar = b.dataset.av;
-}));
 $('profileForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const p = {
     id: Date.now(), createdAt: Date.now(),
-    name: $('pName').value.trim(), avatar: selectedAvatar,
+    name: $('pName').value.trim(), starId: selectedStar,
     age: +$('pAge').value || 10, ballSize: +$('pBallSize').value || 5,
     height: $('pHeight').value.trim(), weight: $('pWeight').value.trim(),
   };
@@ -133,7 +153,7 @@ $('profileForm').addEventListener('submit', async (e) => {
   await loadProfiles(); showScreen('play');
 });
 
-// ---- Drill Cards & Animated Demo ----
+// ---- Drill Cards & Pro Coach Demo ----
 function renderDrillCards() {
   $('drillCards').innerHTML = DRILLS.map((d) => `
     <button type="button" class="drill-card ${d.id === selectedDrill ? 'active' : ''}" data-drill="${d.id}">
@@ -152,27 +172,44 @@ function selectDrill(id) {
 }
 renderDrillCards();
 
+function showDemoTab(tab) {
+  const isMove = tab === 'move';
+  $('demoMovePane').classList.toggle('hidden', !isMove);
+  $('demoGripPane').classList.toggle('hidden', isMove);
+  $('tabDemoMove').classList.toggle('primary', isMove);
+  $('tabDemoGrip').classList.toggle('primary', !isMove);
+}
+$('tabDemoMove').addEventListener('click', () => showDemoTab('move'));
+$('tabDemoGrip').addEventListener('click', () => showDemoTab('grip'));
+
 function openDemo() {
   const d = getDrill(selectedDrill);
   $('demoTitle').textContent = `${d.icon} ${d.name} Demo`;
   $('demoGoal').textContent = d.goal;
   $('demoCues').innerHTML = d.cues.map((c) => `<li>${c}</li>`).join('');
+  showDemoTab('move');
   $('demoModal').classList.remove('hidden');
-  demoAnim.start(d.id);
+  demoViewer.start(d.id);
 }
 function closeDemo() {
-  demoAnim.stop();
+  demoViewer.stop();
   $('demoModal').classList.add('hidden');
 }
 $('btnDemo').addEventListener('click', openDemo);
 $('btnCloseDemo').addEventListener('click', closeDemo);
+document.querySelectorAll('.step-btn').forEach((b) => b.addEventListener('click', () => {
+  demoViewer.paused = true; demoViewer.stop();
+  $('btnDemoPause').textContent = '▶';
+  demoViewer.setStep(+b.dataset.step);
+}));
 $('btnDemoSlow').addEventListener('click', () => {
-  demoAnim.setSpeed(0.5);
-  $('btnDemoSlow').classList.add('primary'); $('btnDemoNorm').classList.remove('primary');
+  const slow = demoViewer.speed === 1.0;
+  demoViewer.setSpeed(slow ? 0.5 : 1.0);
+  $('btnDemoSlow').classList.toggle('primary', slow);
 });
-$('btnDemoNorm').addEventListener('click', () => {
-  demoAnim.setSpeed(1.0);
-  $('btnDemoNorm').classList.add('primary'); $('btnDemoSlow').classList.remove('primary');
+$('btnDemoPause').addEventListener('click', () => {
+  const paused = demoViewer.togglePause();
+  $('btnDemoPause').textContent = paused ? '▶' : '⏸';
 });
 $('btnDemoGo').addEventListener('click', () => {
   closeDemo();
@@ -418,11 +455,15 @@ async function renderProgressScreen(latestSession = null, prevBest = null) {
   const rep = buildPlayerReport(list, activeProfile?.age || 10);
   const repEl = $('playerReport');
   if (rep) {
+    const st = getStar(activeProfile?.starId);
     repEl.innerHTML = `
       <div class="report-card">
         <div class="report-head">
-          <div><strong>${activeProfile?.avatar || '🏀'} ${activeProfile?.name || 'Player'} Report Card</strong>
-            <div class="muted">${rep.totalSessions} drills · ${rep.totalDribbles} total dribbles</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${jerseySvg(st.id, 38)}
+            <div><strong>${activeProfile?.name || 'Player'} Report Card</strong>
+              <div class="muted">${st.name} #${st.num} · ${rep.totalSessions} drills · ${rep.totalDribbles} dribbles</div>
+            </div>
           </div>
           <div class="ovr-badge">${rep.overall} OVR</div>
         </div>
