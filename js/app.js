@@ -21,14 +21,52 @@ let lastVideoTime = -1;
 let lastTs = 0;
 let fpsTimes = [];
 let facingMode = 'environment';
+let deferredInstall = null;
 
 const statusEl = $('status');
 const log = (msg) => { statusEl.textContent = msg; };
 
+// ---- PWA registration & Install App handling ----
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstall = e;
+  $('btnInstall').classList.remove('hidden');
+  $('installTip').classList.add('hidden');
+});
+
+$('btnInstall').addEventListener('click', async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  await deferredInstall.userChoice;
+  deferredInstall = null;
+  $('btnInstall').classList.add('hidden');
+});
+
+if (!isStandalone) {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua);
+  const isBrave = !!navigator.brave || /Brave/i.test(ua);
+  if (isIOS) {
+    showInstallTip('iPad/iPhone: tap the Share icon ↑ then "Add to Home Screen" to install HoopCoach.');
+  } else if (isBrave) {
+    showInstallTip('Brave on Android often hides standalone PWA install. For a true full-screen app install, open this URL in Google Chrome → Menu → "Install app".');
+  }
+}
+
+function showInstallTip(msg) {
+  const el = $('installTip');
+  el.innerHTML = `<span>${msg}</span><button type="button" aria-label="Dismiss">✕</button>`;
+  el.classList.remove('hidden');
+  el.querySelector('button').addEventListener('click', () => el.classList.add('hidden'));
+}
+
+// ---- Tabs ----
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${name}`));
@@ -36,16 +74,18 @@ function showTab(name) {
 }
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
+// ---- Tracker & Camera ----
 async function ensureTracker() {
   const mode = $('mode').value;
   const poseEvery = +$('poseEvery').value;
   if (tracker && tracker.mode === mode && tracker.poseEvery === poseEvery) return tracker;
   $('btnStart').disabled = true;
-  log('Loading AI models (first load ~10 MB, cached after)…');
+  log('Loading AI models (cached offline after first load)…');
   tracker = new Tracker({ mode, poseEvery, log });
   await tracker.init();
   $('btnStart').disabled = false;
-  log(`Ready (${tracker.delegates.pose || 'no'} pose + motion/colour ball). Tap Start Camera.`);
+  const bDesc = tracker.delegates.ball ? `D-FINE (${tracker.delegates.ball})` : 'Motion/Color';
+  log(`Ready (${bDesc} + ${tracker.delegates.pose || 'no'} pose). Tap Start Camera.`);
   return tracker;
 }
 
@@ -73,6 +113,15 @@ function stopAll() {
   $('btnRecord').disabled = true;
 }
 
+function scheduleNextFrame() {
+  if (!running) return;
+  if ('requestVideoFrameCallback' in video) {
+    video.requestVideoFrameCallback(onFrame);
+  } else {
+    requestAnimationFrame(() => onFrame(performance.now()));
+  }
+}
+
 function startLoop() {
   running = true;
   lastVideoTime = -1;
@@ -83,8 +132,8 @@ function startLoop() {
   analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: $('drill').value });
   $('btnRecord').disabled = false;
   updateLockBadge();
-  log('Live! Tap the basketball on screen once to lock its colour, then tap Start Drill.');
-  requestAnimationFrame(tick);
+  log('Live! Pro AI auto-detects the ball (or tap the ball once to lock faster).');
+  scheduleNextFrame();
 }
 
 function updateLockBadge() {
@@ -92,11 +141,11 @@ function updateLockBadge() {
   if (!tracker) return;
   if (tracker.color.locked) {
     const t = tracker.color.target;
-    el.textContent = 'Ball Locked ✅';
+    el.textContent = tracker.lastAiBall ? 'AI + Color Locked ✅' : 'Ball Locked ✅';
     el.className = 'lock-badge locked';
     el.style.borderColor = `hsl(${t.h}, 85%, 55%)`;
   } else {
-    el.textContent = 'Tap ball to lock';
+    el.textContent = tracker.dfine ? 'AI Searching… (or tap ball)' : 'Tap ball to lock';
     el.className = 'lock-badge';
     el.style.borderColor = '';
   }
@@ -118,7 +167,6 @@ $('videoFile').addEventListener('change', async (e) => {
   video.onended = () => { if (recording) finishDrill(); running = false; };
 });
 
-// Tap anywhere on the video to lock onto the ball's colour
 overlay.addEventListener('click', (e) => {
   if (!running || !tracker || !video.videoWidth) return;
   const r = overlay.getBoundingClientRect();
@@ -187,7 +235,7 @@ $('btnFlip').addEventListener('click', () => {
 });
 $('btnRecord').addEventListener('click', () => (recording ? finishDrill() : beginDrill()));
 
-function tick() {
+function onFrame() {
   if (!running) return;
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
@@ -211,8 +259,9 @@ function tick() {
     while (fpsTimes.length && now - fpsTimes[0] > 1000) fpsTimes.shift();
     drawOverlay(ball, pose, src);
     updateHud();
+    if (tracker.frameNo % 10 === 0) updateLockBadge();
   }
-  requestAnimationFrame(tick);
+  scheduleNextFrame();
 }
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];

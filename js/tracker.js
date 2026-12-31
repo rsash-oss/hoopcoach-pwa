@@ -1,101 +1,90 @@
-// Wraps MediaPipe pose + fast motion/colour ball tracker (and optional AI ball detector).
-import { FilesetResolver, PoseLandmarker, ObjectDetector } from '../vendor/mediapipe/vision_bundle.mjs';
+// Wraps MediaPipe Pose + Motion/Color tracker + async D-FINE Basketball AI.
+// D-FINE runs in the background (non-blocking) to auto-locate & lock the ball,
+// while ColorTracker + Pose keep every frame running at full camera speed.
+import { FilesetResolver, PoseLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
 import { ColorTracker } from './colorTracker.js';
+import { DFineDetector } from './dfineDetector.js';
 import { LM } from './dribble.js';
 
 const WASM = new URL('../vendor/mediapipe/wasm', import.meta.url).href;
 const POSE_MODEL = new URL('../models/pose_landmarker_lite.task', import.meta.url).href;
-const BALL_MODEL = new URL('../models/efficientdet_lite0.tflite', import.meta.url).href;
 
 let filesetP = null;
 const fileset = () => (filesetP ||= FilesetResolver.forVisionTasks(WASM));
 
-async function create(Cls, label, opts, log) {
-  let lastErr;
+async function createPose(log) {
   for (const delegate of ['GPU', 'CPU']) {
     try {
-      const task = await Cls.createFromOptions(await fileset(), {
-        ...opts, baseOptions: { ...opts.baseOptions, delegate },
+      const task = await PoseLandmarker.createFromOptions(await fileset(), {
+        baseOptions: { modelAssetPath: POSE_MODEL, delegate },
+        runningMode: 'VIDEO',
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.5,
+        minPosePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
       });
-      log(`${label}: ready (${delegate})`);
+      log(`Pose: ready (${delegate})`);
       return { task, delegate };
     } catch (e) {
-      lastErr = e;
-      log(`${label}: ${delegate} failed (${e.message || e})`);
+      log(`Pose ${delegate} failed (${e.message || e})`);
     }
   }
-  throw lastErr;
+  return null;
 }
 
 export class Tracker {
-  /** mode: 'fast' (Pose + Motion/Color, recommended) | 'hybrid' | 'color' (no AI) */
-  constructor({ mode = 'fast', poseEvery = 2, log = () => {} } = {}) {
+  /** mode: 'dfine' (D-FINE AI + Pose + Motion/Color) | 'fast' (Pose + Motion/Color) | 'color' */
+  constructor({ mode = 'dfine', poseEvery = 2, log = () => {} } = {}) {
     this.mode = mode;
     this.poseEvery = poseEvery;
     this.log = log;
     this.color = new ColorTracker();
-    this.pose = null; this.det = null;
+    this.pose = null;
+    this.dfine = null;
     this.frameNo = 0;
     this.lastPose = null;
     this.lastBall = null;
+    this.lastAiBall = null;
+    this.lastAiFrame = -999;
     this.delegates = {};
   }
 
   async init() {
     if (this.mode !== 'color') {
-      try {
-        const p = await create(PoseLandmarker, 'Pose', {
-          baseOptions: { modelAssetPath: POSE_MODEL },
-          runningMode: 'VIDEO', numPoses: 1,
-          minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
-        }, this.log);
-        this.pose = p.task; this.delegates.pose = p.delegate;
-      } catch (e) {
-        this.log('Pose model unavailable on this device; continuing without body tracking.');
-      }
+      const p = await createPose(this.log);
+      if (p) { this.pose = p.task; this.delegates.pose = p.delegate; }
     }
-    if (this.mode === 'hybrid') {
+    if (this.mode === 'dfine') {
       try {
-        const d = await create(ObjectDetector, 'Ball AI', {
-          baseOptions: { modelAssetPath: BALL_MODEL },
-          runningMode: 'VIDEO', scoreThreshold: 0.25, maxResults: 3,
-          categoryAllowlist: ['sports ball'],
-        }, this.log);
-        this.det = d.task; this.delegates.ball = d.delegate;
+        this.dfine = new DFineDetector(this.log);
+        this.delegates.ball = await this.dfine.init();
       } catch (e) {
-        this.log('Ball AI unavailable; using motion + colour tracking.');
+        this.log('D-FINE AI unavailable; using Motion/Color + Pose.');
+        this.dfine = null;
       }
     }
   }
 
-  _pickBall(dets, vw, vh) {
-    if (!dets || !dets.length) return null;
-    let best = null, bestScore = -1;
-    for (const d of dets) {
-      const bb = d.boundingBox, sc = d.categories[0]?.score ?? 0;
-      const b = {
-        x: (bb.originX + bb.width / 2) / vw,
-        y: (bb.originY + bb.height / 2) / vh,
-        r: Math.max(bb.width, bb.height) / 2 / vw,
-        score: sc,
-      };
-      if (b.r > 0.16) continue;
-      let s = sc;
-      if (this.lastBall) s -= 1.5 * Math.hypot(b.x - this.lastBall.x, b.y - this.lastBall.y);
-      if (s > bestScore) { bestScore = s; best = b; }
-    }
-    return best;
+  _kickDFine(video, vw, vh) {
+    if (!this.dfine || this.dfine.busy) return;
+    // Run D-FINE every few frames without blocking the camera loop
+    const frameAtStart = this.frameNo;
+    this.dfine.detect(video, 0.38).then((res) => {
+      if (res?.ball) {
+        this.lastAiBall = { ...res.ball, frame: frameAtStart };
+        this.color.sampleAt(video, vw, vh, res.ball.x, res.ball.y, Math.max(0.02, res.ball.r * 0.45));
+      }
+    }).catch(() => {});
   }
 
   /**
    * @param {HTMLVideoElement} video
-   * @param {number} tsMs  strictly increasing timestamp for MediaPipe
+   * @param {number} tsMs strictly increasing timestamp for MediaPipe
    */
   process(video, tsMs) {
     const vw = video.videoWidth, vh = video.videoHeight;
     this.frameNo++;
 
-    // Run pose first (at poseEvery cadence) so wrist positions can guide ball search
     let pose = this.lastPose;
     if (this.pose && this.poseEvery > 0 && this.frameNo % this.poseEvery === 0) {
       const r = this.pose.detectForVideo(video, tsMs);
@@ -103,20 +92,19 @@ export class Tracker {
       this.lastPose = pose;
     }
 
-    const wrists = pose ? [pose[LM.L_WR], pose[LM.R_WR]].filter((p) => p && (p.visibility ?? 1) >= 0.4) : [];
-    let ball = null, src = null;
-
-    if (this.det && this.mode === 'hybrid' && !this.color.locked) {
-      const r = this.det.detectForVideo(video, tsMs + 0.5);
-      ball = this._pickBall(r.detections, vw, vh);
-      if (ball) {
-        src = 'ai';
-        if (ball.score > 0.45) this.color.sampleAt(video, vw, vh, ball.x, ball.y, ball.r * 0.5);
-      }
+    if (this.dfine && (this.frameNo % 4 === 1 || !this.color.locked)) {
+      this._kickDFine(video, vw, vh);
     }
-    if (!ball) {
-      ball = this.color.detect(video, vw, vh, { wrists });
-      if (ball) src = 'color';
+
+    const wrists = pose ? [pose[LM.L_WR], pose[LM.R_WR]].filter((p) => p && (p.visibility ?? 1) >= 0.4) : [];
+    let ball = this.color.detect(video, vw, vh, { wrists });
+    let src = ball ? 'color' : null;
+
+    if (!ball && this.lastAiBall && this.frameNo - this.lastAiBall.frame <= 3) {
+      ball = this.lastAiBall;
+      src = 'ai';
+    } else if (ball && this.lastAiBall && this.frameNo - this.lastAiBall.frame <= 2) {
+      src = 'ai';
     }
     this.lastBall = ball;
 

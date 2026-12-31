@@ -1,7 +1,7 @@
 # HoopCoach — Architecture, Current Status & Roadmap
 
 **Repository:** `hoopcoach-pwa`  
-**Current Phase:** Phase 1 Complete (Dribble Tracking Prototype v0.2 — Real-Device Speed & Ball Fix)  
+**Current Phase:** Phase 1 Complete (Dribble Tracking Prototype v0.3 — D-FINE WebGPU AI + PWA Installability)  
 **Cost:** \$0 (100% client-side in the browser, self-hosted models, IndexedDB local storage, GitHub Pages hosting)
 
 > [!IMPORTANT]
@@ -15,12 +15,12 @@ HoopCoach runs **100% on-device** inside the browser. No video ever leaves the p
 
 ```mermaid
 flowchart TD
-    Cam["Camera / Test Video (<video>)"] --> Trk["Tracker (js/tracker.js)"]
+    Cam["Camera / Test Video (requestVideoFrameCallback)"] --> Trk["Tracker (js/tracker.js)"]
     Trk -->|"MediaPipe PoseLandmarker"| Pose["33 Body Keypoints"]
-    Trk -->|"MediaPipe EfficientDet-Lite0"| BallAI["AI Ball Detection ('sports ball')"]
-    Trk -->|"HSV Blob Fallback (js/colorTracker.js)"| BallCol["Color Ball Detection"]
-    BallAI -->|"Gap-filled by color"| Ball["Normalized Ball (x, y, r)"]
-    BallCol --> Ball
+    Trk -->|"Async D-FINE-Small ONNX (js/dfineDetector.js)"| BallAI["AI Ball + Rim Detection (WebGPU / WASM)"]
+    Trk -->|"Motion + HSV Grid Tracker (js/colorTracker.js)"| BallCol["Full-FPS Ball Tracking"]
+    BallAI -->|"Auto-locks colour & position"| BallCol
+    BallCol --> Ball["Normalized Ball (x, y, r)"]
     Pose --> Anz["DribbleAnalyzer (js/dribble.js)"]
     Ball --> Anz
     Anz -->|"Bounce & Apex Events"| HUD["Live Canvas Overlay & HUD (js/app.js)"]
@@ -33,10 +33,11 @@ flowchart TD
 
 | File / Folder | Responsibility |
 | :--- | :--- |
-| `index.html`, `css/style.css` | Mobile-first dark UI with **Train**, **Results**, and **History** tabs, camera stage, and live HUD. |
-| `manifest.json`, `sw.js`, `icons/` | PWA installability and Service Worker that caches the app shell + ~24 MB of self-hosted MediaPipe WASM/models for offline use. |
-| `js/tracker.js` | Wraps MediaPipe `PoseLandmarker` and `ObjectDetector` (`efficientdet_lite0.tflite`) with automatic **GPU → CPU** fallback, plus hybrid HSV gap-filling. |
-| `js/colorTracker.js` | Fast 160px-wide HSV colour-blob tracker for older devices (e.g., older iPads) and motion-blurred frames. |
+| `index.html`, `css/style.css` | Mobile-first dark UI with **Train**, **Results**, and **History** tabs, **Install App** button, dynamic portrait/landscape camera stage, **Expand** fullscreen button, and live HUD. |
+| `manifest.json`, `sw.js`, `icons/` | PWA installability and Service Worker that caches the app shell on install and lazily caches self-hosted MediaPipe + ONNX Runtime Web WASM/models for offline use. |
+| `js/dfineDetector.js` | State-of-the-art **D-FINE-Small** basketball + rim detector (`dfine-s-ball-fp16.onnx`, Apache-2.0) running via **ONNX Runtime Web** (WebGPU with WASM fallback). |
+| `js/tracker.js` | Orchestrates MediaPipe `PoseLandmarker`, async non-blocking `D-FINE` auto-locking, and full-FPS Motion/Color tracking. |
+| `js/colorTracker.js` | Fast 160px-wide frame-to-frame motion + HSV grid-clustered blob tracker so stationary background is ignored and fast dribbles stay tracked between AI frames. |
 | `js/dribble.js` | **Pure, DOM-free** dribble state machine (`unknown` → `down` → `up`) with hysteresis. Computes bounces, hand assignment (nearest wrist/index keypoint), dribble height vs. waist, rhythm consistency (CV), knee-bend angle, and head-tilt proxy. |
 | `js/feedback.js` | Rule-based coaching engine (`NORMS` thresholds) that turns session stats into actionable **Good / Tip / Warn** cards. |
 | `js/storage.js` | Local-first IndexedDB persistence for workout history and frame-level telemetry. |

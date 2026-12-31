@@ -1,5 +1,7 @@
-const CACHE = 'hoopcoach-v2';
-const ASSETS = [
+const CACHE = 'hoopcoach-v3';
+// Only pre-cache the small app shell on install so SW registration never fails
+// on slow mobile connections; large WASM/ONNX/task models are cached on first fetch.
+const SHELL = [
   './',
   './index.html',
   './manifest.json',
@@ -8,23 +10,54 @@ const ASSETS = [
   './js/dribble.js',
   './js/feedback.js',
   './js/tracker.js',
+  './js/dfineDetector.js',
   './js/colorTracker.js',
   './js/storage.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './vendor/mediapipe/vision_bundle.mjs',
-  './vendor/mediapipe/wasm/vision_wasm_internal.js',
-  './vendor/mediapipe/wasm/vision_wasm_internal.wasm',
-  './models/pose_landmarker_lite.task',
-  './models/efficientdet_lite0.tflite',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
+
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(
+    caches.keys()
+      .then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
 });
+
 self.addEventListener('fetch', (e) => {
-  e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request)));
+  if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (url.origin !== location.origin) return;
+
+  // Large static models/vendor: cache-first
+  if (url.pathname.includes('/models/') || url.pathname.includes('/vendor/')) {
+    e.respondWith(
+      caches.match(e.request).then((cached) => cached || fetch(e.request).then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy));
+        }
+        return resp;
+      })),
+    );
+    return;
+  }
+
+  // App shell: network-first so updates arrive immediately, with offline cache fallback
+  e.respondWith(
+    fetch(e.request)
+      .then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(e.request)),
+  );
 });
