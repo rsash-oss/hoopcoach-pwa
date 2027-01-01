@@ -69,10 +69,10 @@ export const DRILLS = [
     cues: ['Short, rapid fingertip bounces', 'Stay super low', 'Push through the last 5 seconds!'],
   },
   {
-    id: 'targets', cat: 'Games', icon: '🎯', name: 'Target Game', short: 'Hit circles!',
-    defaultSec: 30,
-    goal: 'Dribble the ball into the glowing green circles on screen to score points!',
-    cues: ['React fast to each new target', 'Switch hands when crossing sides', 'Have fun!'],
+    id: 'targets', cat: 'Games', icon: '🎯', name: 'Target Game', short: '1–2m Rhythm',
+    defaultSec: 60,
+    goal: 'Follow the glowing rhythmic target sequences (Pounds, Crossovers, In-and-Outs, 2-Dribble Cross, Between-the-Legs) for 1–2 minutes!',
+    cues: ['Hit the bright green target, then follow the dashed line to the next one', 'Listen for the voice coach announcing each new move', 'Stay low and keep a steady rhythm!'],
   },
 ];
 

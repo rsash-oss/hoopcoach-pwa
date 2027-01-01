@@ -3,6 +3,7 @@ import { buildFeedback } from './feedback.js';
 import { DRILLS, getDrill } from './drills.js';
 import { DemoViewer } from './demoViewer.js';
 import { STARS, getStar, jerseySvg } from './stars.js';
+import { TargetGame } from './targetGame.js';
 import { buildPlayerReport } from './report.js';
 import { Tracker } from './tracker.js';
 import { chime, speak } from './audio.js';
@@ -17,6 +18,7 @@ const overlay = $('overlay');
 const stage = $('stage');
 const ctx = overlay.getContext('2d');
 const demoViewer = new DemoViewer($('demoVideo'));
+const targetGame = new TargetGame();
 
 let profiles = [];
 let activeProfile = null;
@@ -27,7 +29,10 @@ let analyzer = null;
 let stream = null;
 let running = false;
 let recording = false;
+let paused = false;
 let recStart = 0;
+let pauseStartedAt = 0;
+let pausedAccumMs = 0;
 let recTimer = null;
 let recordedFrames = [];
 let lastVideoTime = -1;
@@ -35,8 +40,6 @@ let lastTs = 0;
 let fpsTimes = [];
 let facingMode = 'environment';
 let deferredInstall = null;
-let arTarget = null;
-let targetScore = 0;
 let warnedTenSec = false;
 
 const statusEl = $('status');
@@ -246,12 +249,22 @@ async function startCamera() {
     startLoop();
   } catch (e) { log(`Camera error: ${e.message}. Needs HTTPS or localhost.`); }
 }
+function setRecordButtons(isRec) {
+  for (const b of [$('btnRecord'), $('btnStageRecord')]) {
+    b.textContent = isRec ? 'Stop Drill' : 'Start Drill';
+    b.classList.toggle('recording', isRec);
+    b.classList.toggle('primary', !isRec);
+  }
+  $('btnStagePause').classList.toggle('hidden', !isRec);
+}
+
 function stopAll() {
   running = false;
   if (recording) finishDrill();
   if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
   video.srcObject = null;
   $('btnRecord').disabled = true;
+  $('btnStageRecord').disabled = true;
 }
 function scheduleNextFrame() {
   if (!running) return;
@@ -263,10 +276,12 @@ function startLoop() {
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   overlay.width = vw; overlay.height = vh;
   stage.style.aspectRatio = `${vw} / ${vh}`;
+  if (!stage.classList.contains('expanded')) toggleExpand();
   analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: selectedDrill, ballSize: activeProfile?.ballSize || 5 });
   $('btnRecord').disabled = false;
+  $('btnStageRecord').disabled = false;
   updateLockBadge();
-  log('Live! Tap the ball once to lock it, or Watch Demo, then tap Start Drill.');
+  log('Live! Tap the ball once to lock it, or Demo, then tap Start Drill.');
   scheduleNextFrame();
 }
 function updateLockBadge() {
@@ -305,29 +320,34 @@ overlay.addEventListener('click', (e) => {
   if (t) { chime(740, 70); log('Ball locked! Tap Start Drill when ready.'); }
 });
 
-function spawnTarget() {
-  const side = arTarget?.side === 'L' ? 'R' : 'L';
-  arTarget = { side, x: side === 'L' ? 0.28 : 0.72, y: 0.68 + (Math.random() - 0.5) * 0.14, r: 0.09 };
+function updateTargetBanner() {
+  const tb = $('targetBanner');
+  if (!recording || selectedDrill !== 'targets') { tb.classList.add('hidden'); return; }
+  const cur = targetGame.currentTarget();
+  tb.textContent = `${cur.roundName} · ${cur.step}/${cur.total}${targetGame.streak >= 3 ? ' · 🔥' + targetGame.streak + 'x' : ''}`;
+  tb.classList.remove('hidden');
 }
 
 function beginDrill() {
   if (!running) return;
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: selectedDrill, ballSize: activeProfile?.ballSize || 5 });
-  recordedFrames = []; targetScore = 0; warnedTenSec = false;
-  if (selectedDrill === 'targets') spawnTarget(); else arTarget = null;
+  recordedFrames = []; warnedTenSec = false; paused = false; pausedAccumMs = 0;
+  targetGame.reset();
   $('hudTargetScore').textContent = '0';
+  $('btnStagePause').textContent = '⏸ Pause';
 
   recording = true; recStart = performance.now();
-  $('btnRecord').textContent = 'Stop Drill';
-  $('btnRecord').classList.add('recording');
+  setRecordButtons(true);
+  updateTargetBanner();
   chime(880, 120);
-  speak('Go!', $('voiceOn').checked, 0);
+  speak(selectedDrill === 'targets' ? targetGame.currentRound().voice : 'Go!', $('voiceOn').checked, 0);
 
   const limit = +$('duration').value * 1000;
   clearInterval(recTimer);
   recTimer = setInterval(() => {
-    const elapsed = performance.now() - recStart;
+    if (paused) return;
+    const elapsed = performance.now() - recStart - pausedAccumMs;
     const rem = limit > 0 ? Math.max(0, Math.ceil((limit - elapsed) / 1000)) : Math.floor(elapsed / 1000);
     $('hudTime').textContent = `${rem}s`;
     if (limit > 0 && rem <= 10 && rem > 0 && !warnedTenSec) {
@@ -337,16 +357,31 @@ function beginDrill() {
   }, 200);
 }
 
+function togglePause() {
+  if (!recording) return;
+  paused = !paused;
+  if (paused) {
+    pauseStartedAt = performance.now();
+    $('btnStagePause').textContent = '▶ Resume';
+    log('Drill paused');
+  } else {
+    pausedAccumMs += performance.now() - pauseStartedAt;
+    $('btnStagePause').textContent = '⏸ Pause';
+    log('Drill resumed!');
+  }
+}
+
 async function finishDrill() {
-  recording = false; clearInterval(recTimer); arTarget = null;
-  $('btnRecord').textContent = 'Start Drill';
-  $('btnRecord').classList.remove('recording');
+  recording = false; paused = false; clearInterval(recTimer);
+  setRecordButtons(false);
+  $('targetBanner').classList.add('hidden');
   if (stage.classList.contains('expanded')) toggleExpand();
   if (!analyzer) return;
 
   chime(523, 180);
-  const dur = stream ? performance.now() - recStart : (video.duration ? video.duration * 1000 : performance.now() - recStart);
-  const summary = analyzer.summarize(dur, selectedDrill === 'targets' ? targetScore : null);
+  const rawDur = performance.now() - recStart - pausedAccumMs;
+  const dur = stream ? rawDur : (video.duration ? video.duration * 1000 : rawDur);
+  const summary = analyzer.summarize(dur, selectedDrill === 'targets' ? targetGame.score : null);
   const past = await listSessions(activeProfile?.id || null).catch(() => []);
   const sameDrill = past.filter((x) => x.drill === analyzer.drill);
   const prevBest = sameDrill.length ? Math.max(...sameDrill.map((x) => x.summary.dribbles)) : null;
@@ -371,8 +406,14 @@ function toggleExpand() {
 }
 $('btnExpand').addEventListener('click', toggleExpand);
 $('btnStart').addEventListener('click', startCamera);
-$('btnFlip').addEventListener('click', () => { facingMode = facingMode === 'environment' ? 'user' : 'environment'; if (stream) startCamera(); });
-$('btnRecord').addEventListener('click', () => (recording ? finishDrill() : beginDrill()));
+const flipCam = () => { facingMode = facingMode === 'environment' ? 'user' : 'environment'; if (stream) startCamera(); };
+$('btnFlip').addEventListener('click', flipCam);
+$('btnStageFlip').addEventListener('click', flipCam);
+$('btnStageDemo').addEventListener('click', openDemo);
+$('btnStagePause').addEventListener('click', togglePause);
+const toggleRec = () => (recording ? finishDrill() : beginDrill());
+$('btnRecord').addEventListener('click', toggleRec);
+$('btnStageRecord').addEventListener('click', toggleRec);
 
 function onFrame() {
   if (!running) return;
@@ -380,25 +421,32 @@ function onFrame() {
     lastVideoTime = video.currentTime;
     const now = performance.now(), ts = Math.max(lastTs + 1, now); lastTs = ts;
     const { ball, pose, src } = tracker.process(video, ts);
-    const tRel = recording ? (stream ? now - recStart : video.currentTime * 1000) : now;
-    const events = analyzer.push({ t: tRel, ball, pose });
+    const tRel = recording ? (stream ? now - recStart - pausedAccumMs : video.currentTime * 1000) : now;
 
-    if (recording && arTarget && ball) {
-      if (Math.hypot(ball.x - arTarget.x, ball.y - arTarget.y) < arTarget.r + Math.max(0.03, ball.r)) {
-        targetScore++; $('hudTargetScore').textContent = targetScore; chime(988, 80); spawnTarget();
+    if (!paused) {
+      const events = analyzer.push({ t: tRel, ball, pose });
+
+      if (recording && selectedDrill === 'targets' && ball) {
+        const hit = targetGame.checkHit(ball, tRel);
+        if (hit) {
+          $('hudTargetScore').textContent = hit.score;
+          chime(hit.changedRound ? 1175 : 880, 80);
+          if (hit.nextVoice) speak(hit.nextVoice, $('voiceOn').checked, 0);
+          updateTargetBanner();
+        }
       }
-    }
-    if (recording && $('voiceOn').checked && events.some((ev) => ev.type === 'bounce')) {
-      const lastD = analyzer.dribbles[analyzer.dribbles.length - 1];
-      if (lastD?.heightRatio > 1.2) speak('Lower!', true, 5000);
-      else if (lastD?.knee > 168) speak('Bend your knees!', true, 7000);
-    }
-    if (recording) {
-      recordedFrames.push({
-        t: Math.round(tRel),
-        b: ball ? [+ball.x.toFixed(4), +ball.y.toFixed(4), +ball.r.toFixed(4), +(ball.score ?? 0).toFixed(2), src] : null,
-        p: pose ? KEEP_LANDMARKS.map((i) => pose[i] ? [+pose[i].x.toFixed(4), +pose[i].y.toFixed(4), +(pose[i].visibility ?? 1).toFixed(2)] : null) : null,
-      });
+      if (recording && $('voiceOn').checked && events.some((ev) => ev.type === 'bounce')) {
+        const lastD = analyzer.dribbles[analyzer.dribbles.length - 1];
+        if (lastD?.heightRatio > 1.2) speak('Lower!', true, 5000);
+        else if (lastD?.knee > 168) speak('Bend your knees!', true, 7000);
+      }
+      if (recording) {
+        recordedFrames.push({
+          t: Math.round(tRel),
+          b: ball ? [+ball.x.toFixed(4), +ball.y.toFixed(4), +ball.r.toFixed(4), +(ball.score ?? 0).toFixed(2), src] : null,
+          p: pose ? KEEP_LANDMARKS.map((i) => pose[i] ? [+pose[i].x.toFixed(4), +pose[i].y.toFixed(4), +(pose[i].visibility ?? 1).toFixed(2)] : null) : null,
+        });
+      }
     }
     fpsTimes.push(now);
     while (fpsTimes.length && now - fpsTimes[0] > 1000) fpsTimes.shift();
@@ -424,9 +472,20 @@ function drawOverlay(ball, pose, src) {
       ctx.beginPath(); ctx.moveTo(0, analyzer.body.hipY * H); ctx.lineTo(W, analyzer.body.hipY * H); ctx.stroke(); ctx.setLineDash([]);
     }
   }
-  if (arTarget) {
-    ctx.strokeStyle = '#22c55e'; ctx.fillStyle = 'rgba(34, 197, 94, 0.25)'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(arTarget.x * W, arTarget.y * H, arTarget.r * W, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (recording && selectedDrill === 'targets') {
+    const cur = targetGame.currentTarget(), nxt = targetGame.nextTarget();
+    // Dashed path guide to next target
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)'; ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.moveTo(cur.x * W, cur.y * H); ctx.lineTo(nxt.x * W, nxt.y * H); ctx.stroke(); ctx.setLineDash([]);
+    // Next target preview (dimmer)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(nxt.x * W, nxt.y * H, nxt.r * W * 0.78, 0, Math.PI * 2); ctx.stroke();
+    // Active target (bright pulsing green)
+    const pulse = 1 + 0.08 * Math.sin(performance.now() / 140);
+    ctx.strokeStyle = '#22c55e'; ctx.fillStyle = 'rgba(34, 197, 94, 0.30)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cur.x * W, cur.y * H, cur.r * W * pulse, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.max(14, Math.round(W / 24))}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(cur.lbl, cur.x * W, cur.y * H);
   }
   if (ball) {
     ctx.strokeStyle = src === 'ai' ? '#22c55e' : '#f97316'; ctx.lineWidth = Math.max(3, W / 140);

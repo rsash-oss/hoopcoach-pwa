@@ -17,7 +17,7 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
       <div>
-        <h1>HoopCoach <span class="badge">v1.4</span></h1>
+        <h1>HoopCoach <span class="badge">v1.5</span></h1>
         <div id="activePlayerPill" class="sub-pill">No player selected</div>
       </div>
     </div>
@@ -69,7 +69,8 @@
           <select id="duration" aria-label="Time">
             <option value="20">20s</option>
             <option value="30" selected>30s</option>
-            <option value="60">60s</option>
+            <option value="60">1 min</option>
+            <option value="120">2 min</option>
             <option value="0">Free</option>
           </select>
         </div>
@@ -85,10 +86,18 @@
           <div><span id="hudTime">30s</span><small>TIME</small></div>
           <div><span id="hudFps">0</span><small>FPS</small></div>
         </div>
+        <div id="targetBanner" class="target-banner hidden">Right Pounds · 1/4</div>
         <div id="countdownOverlay" class="countdown hidden">3</div>
         <div id="frameBadge" class="frame-badge">Waiting for camera</div>
         <div id="lockBadge" class="lock-badge">Tap ball to lock</div>
-        <button id="btnExpand" class="expand-btn" type="button">Expand</button>
+
+        <div id="stageControls" class="stage-controls">
+          <button id="btnStageRecord" class="btn small primary" type="button" disabled>Start Drill</button>
+          <button id="btnStagePause" class="btn small hidden" type="button">⏸ Pause</button>
+          <button id="btnStageFlip" class="btn small" type="button">🔄 Flip</button>
+          <button id="btnStageDemo" class="btn small" type="button">🎬 Demo</button>
+          <button id="btnExpand" class="btn small" type="button">Expand</button>
+        </div>
       </div>
 
       <p id="status" class="status">Tap Start Camera to begin!</p>
