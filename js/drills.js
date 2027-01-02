@@ -62,6 +62,12 @@ export const DRILLS = [
     goal: 'Follow the glowing rhythmic target sequences (Pounds, Crossovers, In-and-Outs, 2-Dribble Cross, Between-the-Legs) for 1–2 minutes!',
     cues: ['Hit the bright green target, then follow the dashed line to the next one', 'Listen for the voice coach announcing each new move', 'Stay low and keep a steady rhythm!'],
   },
+  {
+    id: 'combine', cat: 'Test', icon: '🏅', name: '30s Combine', short: 'Official Rank',
+    defaultSec: 30,
+    goal: 'Official 30-second Combine Test! Mix hard pounds and fast crossovers to earn your Rookie → Pro Pace tier rank.',
+    cues: ['Give 100% effort for all 30 seconds', 'Use both hands equally', 'Stay low and keep your eyes up!'],
+  },
 ];
 
 const LEGACY_MAP = { right: 'pounds', left: 'pounds', v_right: 'v_dribble', v_left: 'v_dribble' };

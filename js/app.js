@@ -6,7 +6,8 @@ import { STARS, getStar, jerseySvg } from './stars.js';
 import { TargetGame } from './targetGame.js';
 import { buildPlayerReport } from './report.js';
 import { Tracker } from './tracker.js';
-import { chime, speak } from './audio.js';
+import { chime, beatTick, speak } from './audio.js';
+import { ReactionEngine, DefenderEngine, RhythmBeat } from './engagement.js';
 import {
   saveSession, listSessions, getSession, deleteSession,
   saveProfile, listProfiles, deleteProfile,
@@ -19,6 +20,9 @@ const stage = $('stage');
 const ctx = overlay.getContext('2d');
 const demoViewer = new DemoViewer($('demoVideo'));
 const targetGame = new TargetGame();
+const reactionEngine = new ReactionEngine();
+const defenderEngine = new DefenderEngine();
+const rhythmBeat = new RhythmBeat();
 
 let profiles = [];
 let activeProfile = null;
@@ -344,8 +348,14 @@ function beginDrill() {
   analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: selectedDrill, ballSize: activeProfile?.ballSize || 5 });
   recordedFrames = []; warnedTenSec = false; paused = false; pausedAccumMs = 0;
   targetGame.reset(selectedDrill, $('handSelect').value);
+  reactionEngine.reset();
+  defenderEngine.reset();
+  rhythmBeat.reset(+$('beatBpm').value || 0);
   $('hudTargetScore').textContent = '0';
   $('btnStagePause').textContent = '⏸ Pause';
+  $('reactionBanner').classList.toggle('hidden', !$('reactionOn').checked);
+  $('beatBadge').classList.toggle('hidden', !rhythmBeat.bpm);
+  $('beatBadge').textContent = `🎵 ${rhythmBeat.bpm} BPM`;
 
   recording = true; recStart = performance.now();
   setRecordButtons(true);
@@ -385,6 +395,8 @@ async function finishDrill() {
   recording = false; paused = false; clearInterval(recTimer);
   setRecordButtons(false);
   $('targetBanner').classList.add('hidden');
+  $('reactionBanner').classList.add('hidden');
+  $('beatBadge').classList.add('hidden');
   if (stage.classList.contains('expanded')) toggleExpand();
   if (!analyzer) return;
 
@@ -392,6 +404,13 @@ async function finishDrill() {
   const rawDur = performance.now() - recStart - pausedAccumMs;
   const dur = stream ? rawDur : (video.duration ? video.duration * 1000 : rawDur);
   const summary = analyzer.summarize(dur, isGuidedActive() ? targetGame.getStats() : null);
+  summary.engagement = {
+    reactionCues: $('reactionOn').checked ? reactionEngine.cuesShown : 0,
+    defenderSteals: $('defenderOn').checked ? defenderEngine.steals : null,
+    bpm: rhythmBeat.bpm || 0,
+    onBeatHits: rhythmBeat.onBeatHits,
+    onBeatBestStreak: rhythmBeat.bestStreak,
+  };
   const past = await listSessions(activeProfile?.id || null).catch(() => []);
   const sameDrill = past.filter((x) => x.drill === analyzer.drill);
   const prevBest = sameDrill.length ? Math.max(...sameDrill.map((x) => x.summary.dribbles)) : null;
@@ -445,6 +464,31 @@ function onFrame() {
           updateTargetBanner();
         }
       }
+      if (recording && $('reactionOn').checked) {
+        const rc = reactionEngine.update(tRel);
+        if (rc.changed) {
+          $('reactionBanner').textContent = `${rc.cue.icon} ${rc.cue.label}`;
+          speak(rc.cue.voice, $('voiceOn').checked, 2500);
+        }
+      }
+      if (recording && $('defenderOn').checked) {
+        const df = defenderEngine.check(ball, tRel, analyzer.body);
+        if (df.stolen) {
+          chime(260, 140);
+          speak('Too high! Keep it low!', $('voiceOn').checked, 3500);
+        }
+      }
+      if (recording && rhythmBeat.bpm > 0) {
+        const bt = rhythmBeat.tick(tRel);
+        if (bt) beatTick(bt.accent);
+        const bb = $('beatBadge');
+        bb.style.transform = tRel < rhythmBeat.pulseUntilT ? 'scale(1.14)' : 'scale(1.0)';
+        if (events.some((ev) => ev.type === 'bounce') && rhythmBeat.registerBounce(tRel)) {
+          bb.textContent = `🎵 ON-BEAT! ${rhythmBeat.streak}x`;
+        } else if (tRel > rhythmBeat.onBeatUntilT) {
+          bb.textContent = `🎵 ${rhythmBeat.bpm} BPM`;
+        }
+      }
       if (recording && $('voiceOn').checked && events.some((ev) => ev.type === 'bounce')) {
         const lastD = analyzer.dribbles[analyzer.dribbles.length - 1];
         if (lastD?.heightRatio > 1.2) speak('Lower!', true, 5000);
@@ -460,14 +504,14 @@ function onFrame() {
     }
     fpsTimes.push(now);
     while (fpsTimes.length && now - fpsTimes[0] > 1000) fpsTimes.shift();
-    drawOverlay(ball, pose, src); updateHud();
+    drawOverlay(ball, pose, src, recording ? (stream ? now - recStart - pausedAccumMs : video.currentTime * 1000) : now); updateHud();
     if (tracker.frameNo % 10 === 0) updateLockBadge();
   }
   scheduleNextFrame();
 }
 
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
-function drawOverlay(ball, pose, src) {
+function drawOverlay(ball, pose, src, tRel = 0) {
   const W = overlay.width, H = overlay.height;
   ctx.clearRect(0, 0, W, H);
   if (pose) {
@@ -481,6 +525,15 @@ function drawOverlay(ball, pose, src) {
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)'; ctx.setLineDash([6, 6]);
       ctx.beginPath(); ctx.moveTo(0, analyzer.body.hipY * H); ctx.lineTo(W, analyzer.body.hipY * H); ctx.stroke(); ctx.setLineDash([]);
     }
+  }
+  if (recording && $('defenderOn').checked) {
+    const df = defenderEngine.state(tRel, analyzer?.body);
+    ctx.fillStyle = df.alerting ? 'rgba(239, 68, 68, 0.85)' : 'rgba(234, 179, 8, 0.78)';
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(df.x * W, df.y * H, df.r * W, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#020617'; ctx.font = `bold ${Math.max(11, Math.round(W / 38))}px system-ui`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(df.alerting ? 'STEAL!' : 'HAND', df.x * W, df.y * H);
   }
   if (recording && isGuidedActive()) {
     const cur = targetGame.currentTarget(analyzer?.body), nxt = targetGame.nextTarget(analyzer?.body);
@@ -528,8 +581,8 @@ async function renderProgressScreen(latestSession = null, prevBest = null) {
         <div class="report-head">
           <div style="display:flex;align-items:center;gap:8px;">
             ${jerseySvg(st.id, 38)}
-            <div><strong>${activeProfile?.name || 'Player'} Report Card</strong>
-              <div class="muted">${st.name} #${st.num} · ${rep.totalSessions} drills · ${rep.totalDribbles} dribbles</div>
+            <div><strong>${activeProfile?.name || 'Player'} Report Card</strong><span class="tier-pill">${rep.tier.icon} ${rep.tier.name}</span>
+              <div class="muted">${st.name} #${st.num} · ${rep.totalSessions} drills · ${rep.totalDribbles} dribbles${rep.streakDays ? ` · 🔥 ${rep.streakDays}d streak` : ''}</div>
             </div>
           </div>
           <div class="ovr-badge">${rep.overall} OVR</div>
@@ -541,6 +594,18 @@ async function renderProgressScreen(latestSession = null, prevBest = null) {
             <strong>${p.score}</strong>
           </div>
         `).join('')}
+        <div class="mt"><strong>🔬 Science &amp; Open-Data Benchmarks (${rep.ageBand}):</strong></div>
+        <div class="bench-grid">
+          ${rep.benchmarks.map((b) => `
+            <div class="bench-item">
+              <div class="muted">${b.label}</div>
+              <div class="bv" style="color:${b.ok ? '#22c55e' : '#eab308'}">${b.actual}</div>
+              <div class="muted">Goal: ${b.target}${b.pct != null ? ` · ${b.pct}th %ile` : ''}</div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="muted" style="font-size:.72rem;">Sources: ${rep.sources}</div>
+        ${rep.ovrHistory.length >= 2 ? `<div class="spark-wrap"><div class="muted" style="margin-bottom:4px;">📈 Recent OVR Trend (${rep.ovrHistory.length} sessions)</div><canvas id="ovrSpark" width="360" height="64"></canvas></div>` : ''}
         <div class="mt"><strong>✅ Strong Points:</strong><div class="muted">${rep.strong.join(' ')}</div></div>
         <div class="mt"><strong>🎯 Work On Next:</strong><div class="muted">${rep.weak.join(' ')}</div></div>
         <div class="rec-row">
@@ -548,6 +613,17 @@ async function renderProgressScreen(latestSession = null, prevBest = null) {
         </div>
       </div>
     `;
+    if (rep.ovrHistory.length >= 2) {
+      const sp = $('ovrSpark'), sctx = sp.getContext('2d');
+      const W = sp.width, H = sp.height, pts = rep.ovrHistory;
+      sctx.strokeStyle = '#22c55e'; sctx.lineWidth = 3; sctx.beginPath();
+      pts.forEach((v, i) => {
+        const x = 10 + (i / (pts.length - 1)) * (W - 20);
+        const y = H - 10 - ((Math.max(40, Math.min(99, v)) - 40) / 59) * (H - 20);
+        if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+      });
+      sctx.stroke();
+    }
     repEl.querySelectorAll('.rec-btn').forEach((b) => b.addEventListener('click', () => {
       selectDrill(b.dataset.drill); showScreen('play'); openDemo();
     }));

@@ -18,6 +18,10 @@ export function chime(freq = 660, ms = 90) {
   } catch {}
 }
 
+export function beatTick(accent = false) {
+  chime(accent ? 1200 : 880, 28);
+}
+
 export function speak(text, enabled = true, minGapMs = 4500) {
   if (!enabled || typeof speechSynthesis === 'undefined') return;
   const now = performance.now();

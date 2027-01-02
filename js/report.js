@@ -1,8 +1,22 @@
-// Unified Player Report Card generator (aggregates all drills for a player).
-// Produces 5 skill pillars (0..100), plain-English strong points, weak points,
-// and concrete next-drill recommendations.
+// Unified Pro Player Report Card generator (aggregates all drills for a player).
+// Produces 5 skill pillars (0..100), Tier Rank, Streak Days, 14-session OVR trend,
+// Science & Open-Data Benchmark rows, and an Adaptive 3-drill Daily Plan.
+
+import { ageNorms, computeTier, percentile, computeStreakDays, BENCHMARK_SOURCES } from './benchmarks.js';
 
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v)));
+
+function scoreSessionOvr(s, age) {
+  const N = ageNorms(age);
+  const sum = s.summary;
+  const ctrl = sum.avgHeight != null ? clamp(115 - (sum.avgHeight - 0.5) * 85) : 70;
+  const spd = clamp(((sum.perSec || 0) / N.targetPerSec) * 88);
+  const l = sum.left?.count || 0, r = sum.right?.count || 0;
+  const bal = l + r >= 6 ? clamp((Math.min(l, r) / Math.max(l, r)) * 100) : 75;
+  const st = sum.avgKnee != null ? clamp(100 - Math.max(0, sum.avgKnee - 148) * 2.8) : 75;
+  const rhy = sum.rhythmCV != null ? clamp(105 - sum.rhythmCV * 130) : 75;
+  return Math.round((ctrl + spd + bal + st + rhy) / 5);
+}
 
 export function buildPlayerReport(sessions, age = 10) {
   if (!sessions || !sessions.length) return null;
@@ -11,17 +25,17 @@ export function buildPlayerReport(sessions, age = 10) {
   if (!valid.length) return null;
 
   const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+  const N = ageNorms(age);
 
-  // 1. Control (low bounce height relative to waist + tracking consistency)
+  // 1. Control (low bounce height relative to waist)
   const heights = valid.map((s) => s.summary.avgHeight).filter((v) => v != null);
   const avgH = avg(heights);
   const control = avgH != null ? clamp(115 - (avgH - 0.5) * 85) : 70;
 
-  // 2. Hand Speed (dribbles per sec, scaled gently by age)
-  const targetRate = age <= 8 ? 2.2 : age <= 12 ? 3.0 : 3.6;
+  // 2. Hand Speed (dribbles per sec, scaled by age norm)
   const rates = valid.map((s) => s.summary.perSec).filter((v) => v > 0);
   const avgRate = avg(rates) || 0;
-  const speed = clamp((avgRate / targetRate) * 88);
+  const speed = clamp((avgRate / N.targetPerSec) * 88);
 
   // 3. Weak-Hand Balance (L vs R across all sessions)
   const totalL = valid.reduce((a, s) => a + (s.summary.left?.count || 0), 0);
@@ -30,7 +44,7 @@ export function buildPlayerReport(sessions, age = 10) {
     ? clamp((Math.min(totalL, totalR) / Math.max(totalL, totalR)) * 100)
     : 75;
 
-  // 4. Athletic Stance (knee angle: ~140-155 good, 175+ straight)
+  // 4. Athletic Stance (knee angle)
   const knees = valid.map((s) => s.summary.avgKnee).filter((v) => v != null);
   const avgK = avg(knees);
   const stance = avgK != null ? clamp(100 - Math.max(0, avgK - 148) * 2.8) : 75;
@@ -87,17 +101,77 @@ export function buildPlayerReport(sessions, age = 10) {
   }
   if (!weak.length) weak.push('All core skills look solid — time to level up to harder combos!');
   if (!recs.length) recs.push({ drillId: 'inout_cross', reason: 'Challenge yourself with game-speed combos' });
+  if (recs.length < 3 && !recs.some((r) => r.drillId === 'targets')) {
+    recs.push({ drillId: 'targets', reason: '1-min rhythmic full-combo challenge' });
+  }
+  if (recs.length < 3 && !recs.some((r) => r.drillId === 'combine')) {
+    recs.push({ drillId: 'combine', reason: 'Official 30s Combine rank check' });
+  }
 
   const overall = Math.round(pillars.reduce((a, p) => a + p.score, 0) / pillars.length);
   const totalDribbles = sessions.reduce((a, s) => a + (s.summary?.dribbles || 0), 0);
 
+  // Science & Open-Data Benchmark comparisons
+  const hCms = valid.map((s) => s.summary.avgHeightCm).filter((v) => v != null);
+  const avgHCm = hCms.length ? Math.round(avg(hCms)) : null;
+  const moveSpds = valid.map((s) => s.summary.targetStats?.avgMoveMps ?? s.summary.avgSpeedMps).filter((v) => v != null);
+  const avgMps = moveSpds.length ? +avg(moveSpds).toFixed(1) : null;
+  const fats = valid.map((s) => s.summary.fatigueDropPct).filter((v) => v != null);
+  const avgFat = fats.length ? Math.round(avg(fats)) : null;
+
+  const benchmarks = [
+    {
+      label: 'Bounce Height',
+      actual: avgHCm != null ? `${avgHCm} cm` : '—',
+      target: `≤ ${N.maxHeightCm} cm`,
+      pct: percentile(avgHCm, N.maxHeightCm, false),
+      ok: avgHCm != null && avgHCm <= N.maxHeightCm,
+    },
+    {
+      label: 'Dribble Pace',
+      actual: avgRate ? `${avgRate.toFixed(1)}/s` : '—',
+      target: `${N.targetPerSec}/s`,
+      pct: percentile(avgRate, N.targetPerSec, true),
+      ok: avgRate >= N.targetPerSec * 0.85,
+    },
+    {
+      label: 'Move Speed',
+      actual: avgMps != null ? `${avgMps} m/s` : '—',
+      target: `${N.targetMoveMps} m/s`,
+      pct: percentile(avgMps, N.targetMoveMps, true),
+      ok: avgMps != null && avgMps >= N.targetMoveMps * 0.85,
+    },
+    {
+      label: 'Weak-Hand Ratio',
+      actual: `${balance}%`,
+      target: `${N.minBalancePct}%+`,
+      pct: percentile(balance, N.minBalancePct, true),
+      ok: balance >= N.minBalancePct,
+    },
+    {
+      label: 'Fatigue Drop-off',
+      actual: avgFat != null ? `${avgFat > 0 ? '-' : '+'}${Math.abs(avgFat)}%` : '—',
+      target: `< ${N.maxFatiguePct}%`,
+      pct: avgFat != null ? clamp(95 - Math.max(0, avgFat) * 3, 15, 99) : null,
+      ok: avgFat != null && avgFat <= N.maxFatiguePct,
+    },
+  ];
+
+  const ovrHistory = valid.slice(0, 14).reverse().map((s) => scoreSessionOvr(s, age));
+
   return {
     overall,
+    tier: computeTier(overall),
+    ageBand: N.band,
+    streakDays: computeStreakDays(sessions),
     totalSessions: sessions.length,
     totalDribbles,
     pillars,
+    benchmarks,
+    sources: BENCHMARK_SOURCES,
+    ovrHistory,
     strong: strong.slice(0, 3),
     weak: weak.slice(0, 3),
-    recommendations: recs.slice(0, 2),
+    recommendations: recs.slice(0, 3),
   };
 }

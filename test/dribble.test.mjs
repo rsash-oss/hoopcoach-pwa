@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { DribbleAnalyzer, LM } from '../js/dribble.js';
 import { buildFeedback } from '../js/feedback.js';
 import { TargetGame } from '../js/targetGame.js';
+import { ReactionEngine, DefenderEngine, RhythmBeat } from '../js/engagement.js';
+import { ageNorms, computeTier } from '../js/benchmarks.js';
+import { buildPlayerReport } from '../js/report.js';
 
 function makePose({ kneeAngleStraight = false, hipY = 0.55, ankleY = 0.85, handX = 0.42 } = {}) {
   const lm = Array(33).fill(null);
@@ -101,6 +104,36 @@ function makePose({ kneeAngleStraight = false, hipY = 0.55, ankleY = 0.85, handX
   tg.reset('in_out', 'L');
   const cur = tg.currentTarget();
   assert.ok(cur.x > 0.6, `Expected left-side x > 0.6 for Left In-and-Out, got ${cur.x}`);
+}
+
+// 6. Phase A: Reaction, Defender, RhythmBeat
+{
+  const re = new ReactionEngine(3000);
+  const r1 = re.update(100);
+  assert.ok(r1.changed && r1.cue.label);
+  const df = new DefenderEngine();
+  const st = df.state(0);
+  const hit = df.check({ x: st.x, y: st.y - 0.05, r: 0.04 }, 0);
+  assert.ok(hit.stolen && hit.steals === 1);
+  const rb = new RhythmBeat(120);
+  assert.ok(rb.tick(500)?.accent);
+  assert.ok(rb.registerBounce(550));
+  assert.equal(rb.streak, 1);
+}
+
+// 7. Phase B: Benchmarks & Pro Player Report Card
+{
+  assert.equal(ageNorms(9).band, 'Ages 9–12');
+  assert.equal(computeTier(84).name, 'Varsity');
+  const fakeSessions = [
+    { id: Date.now(), summary: { dribbles: 60, perSec: 3.1, avgHeight: 0.72, avgHeightCm: 56, avgKnee: 150, rhythmCV: 0.2, left: { count: 28 }, right: { count: 32 }, fatigueDropPct: 5 } },
+    { id: Date.now() - 86400000, summary: { dribbles: 52, perSec: 2.8, avgHeight: 0.78, avgHeightCm: 60, avgKnee: 154, rhythmCV: 0.22, left: { count: 24 }, right: { count: 28 }, fatigueDropPct: 8 } },
+  ];
+  const rep = buildPlayerReport(fakeSessions, 9);
+  assert.ok(rep && rep.overall >= 70);
+  assert.equal(rep.benchmarks.length, 5);
+  assert.equal(rep.ovrHistory.length, 2);
+  assert.ok(rep.streakDays >= 1);
 }
 
 console.log('All dribble & feedback unit tests passed!');

@@ -17,7 +17,7 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
       <div>
-        <h1>HoopCoach <span class="badge">v1.6</span></h1>
+        <h1>HoopCoach <span class="badge">v1.7</span></h1>
         <div id="activePlayerPill" class="sub-pill">No player selected</div>
       </div>
     </div>
@@ -69,8 +69,16 @@
             <option value="R" selected>Right Hand</option>
             <option value="L">Left Hand</option>
           </select>
-          <label id="guideToggleWrap" class="guide-toggle hidden"><input id="guidedOn" type="checkbox" checked /><span>Guided</span></label>
-          <button id="btnDemo" class="btn small" type="button">🎬 Watch Demo</button>
+          <label id="guideToggleWrap" class="guide-toggle hidden"><input id="guidedOn" type="checkbox" checked /><span>🎯 Guided</span></label>
+          <label class="guide-toggle"><input id="reactionOn" type="checkbox" /><span>👀 Eyes-Up</span></label>
+          <label class="guide-toggle"><input id="defenderOn" type="checkbox" /><span>🤖 Defender</span></label>
+          <select id="beatBpm" aria-label="Rhythm Beat">
+            <option value="0" selected>🎵 Beat: Off</option>
+            <option value="90">90 BPM</option>
+            <option value="120">120 BPM</option>
+            <option value="150">150 BPM</option>
+          </select>
+          <button id="btnDemo" class="btn small" type="button">🎬 Demo</button>
           <select id="duration" aria-label="Time">
             <option value="20">20s</option>
             <option value="30" selected>30s</option>
@@ -91,7 +99,9 @@
           <div><span id="hudTime">30s</span><small>TIME</small></div>
           <div><span id="hudFps">0</span><small>FPS</small></div>
         </div>
+        <div id="reactionBanner" class="reaction-banner hidden">⚡ CROSSOVER · 7</div>
         <div id="targetBanner" class="target-banner hidden">Right Pounds · 1/4</div>
+        <div id="beatBadge" class="beat-badge hidden">🎵 ON-BEAT</div>
         <div id="countdownOverlay" class="countdown hidden">3</div>
         <div id="frameBadge" class="frame-badge">Waiting for camera</div>
         <div id="lockBadge" class="lock-badge">Tap ball to lock</div>
