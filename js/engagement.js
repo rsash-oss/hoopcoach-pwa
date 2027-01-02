@@ -13,7 +13,7 @@ const REACTION_CUES = [
 ];
 
 export class ReactionEngine {
-  constructor(intervalMs = 3800) {
+  constructor(intervalMs = 6500) {
     this.intervalMs = intervalMs;
     this.reset();
   }
@@ -48,22 +48,43 @@ export class DefenderEngine {
     this.steals = 0;
     this.lastStealT = -9999;
     this.alertUntilT = -1;
+    this.from = { dx: 0, dy: 0 };
+    this.to = { dx: 0.7, dy: -0.04 };
+    this.segStartT = 0;
+    this.segDurMs = 700;
+  }
+
+  _pickNext(tMs) {
+    this.from = { ...this.to };
+    this.to = {
+      dx: (Math.random() * 2 - 1),          // -1 (right side) to +1 (left side)
+      dy: (Math.random() * 0.16 - 0.08),   // vertical variation around waist
+    };
+    this.segStartT = tMs;
+    this.segDurMs = 450 + Math.random() * 550; // unpredictable speed
   }
 
   state(tMs, body = null) {
+    if (tMs - this.segStartT >= this.segDurMs) this._pickNext(tMs);
+    const u = Math.min(1, Math.max(0, (tMs - this.segStartT) / this.segDurMs));
+    const ease = u * u * (3 - 2 * u);
+    const dx = this.from.dx + (this.to.dx - this.from.dx) * ease;
+    const dy = this.from.dy + (this.to.dy - this.from.dy) * ease;
+
     const waistY = body?.hipY != null ? Math.min(0.68, Math.max(0.42, body.hipY + 0.02)) : 0.56;
     const cx = body?.midX ?? 0.5;
     const span = body?.shoulderW ? Math.min(0.32, Math.max(0.20, body.shoulderW * 1.15)) : 0.26;
-    const x = cx + Math.sin(tMs / 650) * span;
-    return { x, y: waistY, r: 0.075, alerting: tMs < this.alertUntilT };
+    const x = Math.min(0.88, Math.max(0.12, cx + dx * span));
+    const y = Math.min(0.76, Math.max(0.38, waistY + dy));
+    return { x, y, waistY, r: 0.075, alerting: tMs < this.alertUntilT };
   }
 
   check(ball, tMs, body = null) {
     const st = this.state(tMs, body);
     if (!ball) return { stolen: false, state: st };
-    const highBall = ball.y < st.y + 0.03;
-    const nearHand = Math.abs(ball.x - st.x) < st.r + Math.max(0.03, ball.r);
-    if (highBall && nearHand && tMs - this.lastStealT >= 950) {
+    const highBall = ball.y < st.waistY + 0.03;
+    const nearHand = Math.abs(ball.x - st.x) < st.r + Math.max(0.03, ball.r) && Math.abs(ball.y - st.y) < st.r + 0.08;
+    if (highBall && nearHand && tMs - this.lastStealT >= 1100) {
       this.lastStealT = tMs;
       this.alertUntilT = tMs + 750;
       this.steals++;

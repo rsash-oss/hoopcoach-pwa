@@ -1,4 +1,4 @@
-const CACHE = 'hoopcoach-v11';
+const CACHE = 'hoopcoach-v12';
 // Only pre-cache the lightweight app shell + demo videos (~2.2 MB) on install
 // so SW registration never fails; large WASM/ONNX/task models are cached on first fetch.
 const SHELL = [

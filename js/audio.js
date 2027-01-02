@@ -4,14 +4,14 @@
 let audioCtx = null;
 let lastSpokenAt = 0;
 
-export function chime(freq = 660, ms = 90) {
+export function chime(freq = 660, ms = 70, gain = 0.04) {
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
     const o = audioCtx.createOscillator();
     const g = audioCtx.createGain();
     o.type = 'sine';
     o.frequency.value = freq;
-    g.gain.value = 0.08;
+    g.gain.value = gain;
     o.connect(g); g.connect(audioCtx.destination);
     o.start();
     o.stop(audioCtx.currentTime + ms / 1000);
@@ -19,19 +19,19 @@ export function chime(freq = 660, ms = 90) {
 }
 
 export function beatTick(accent = false) {
-  chime(accent ? 1200 : 880, 28);
+  chime(accent ? 1150 : 860, 24, 0.03);
 }
 
-export function speak(text, enabled = true, minGapMs = 4500) {
+export function speak(text, enabled = true, minGapMs = 8000, priority = false) {
   if (!enabled || typeof speechSynthesis === 'undefined') return;
   const now = performance.now();
-  if (now - lastSpokenAt < minGapMs) return;
+  if (!priority && (now - lastSpokenAt < minGapMs || speechSynthesis.speaking)) return;
   lastSpokenAt = now;
   try {
-    speechSynthesis.cancel();
+    if (priority) speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.05;
-    u.pitch = 1.05;
+    u.rate = 1.02;
+    u.pitch = 1.02;
     speechSynthesis.speak(u);
   } catch {}
 }

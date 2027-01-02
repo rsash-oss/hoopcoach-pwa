@@ -75,9 +75,9 @@ export class ColorTracker {
     this.prevGray = gray;
 
     const t = this.target;
-    const minS = this.locked ? Math.max(0.15, t.s - 0.35) : 0.32;
-    const minV = this.locked ? Math.max(0.12, t.v - 0.42) : 0.22;
-    const tolH = this.locked ? this.tolH : 20;
+    const minS = this.locked ? Math.max(0.14, t.s - 0.35) : 0.22;
+    const minV = this.locked ? Math.max(0.12, t.v - 0.42) : 0.16;
+    const tolH = this.locked ? this.tolH : 26;
 
     // Search window around last known position (expands if lost briefly)
     let x0 = 0, y0 = 0, x1 = W, y1 = H;
@@ -118,6 +118,23 @@ export class ColorTracker {
     }
 
     if (!cells.size) {
+      // Wrist-guided motion auto-lock for non-orange balls or dim lighting
+      if (!this.locked && prev && hint.wrists?.length) {
+        for (const w of hint.wrists) {
+          const wx0 = Math.max(0, Math.floor((w.x - 0.14) * W)), wx1 = Math.min(W, Math.ceil((w.x + 0.14) * W));
+          const wy0 = Math.max(0, Math.floor(w.y * H)), wy1 = Math.min(H, Math.ceil((w.y + 0.36) * H));
+          let msx = 0, msy = 0, mn = 0;
+          for (let y = wy0; y < wy1; y++) for (let x = wx0; x < wx1; x++) {
+            const p = y * W + x;
+            if (Math.abs(gray[p] - prev[p]) > 22) { msx += x; msy += y; mn++; }
+          }
+          if (mn >= 18 && mn < 450) {
+            const bx = msx / mn / W, by = msy / mn / H;
+            this.sampleAt(src, vw, vh, bx, by, 0.025);
+            return { x: bx, y: by, r: 0.04, score: 0.6 };
+          }
+        }
+      }
       this.lostFrames++;
       if (this.lostFrames > 8) this.last = null;
       return null;

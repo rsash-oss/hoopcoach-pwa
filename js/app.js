@@ -225,15 +225,21 @@ $('btnDemoGo').addEventListener('click', () => {
   else if (!running) startCamera();
 });
 
+let countingDown = false;
 async function startWithCountdown() {
+  if (countingDown || recording || !running) return;
+  countingDown = true;
+  if (!stage.classList.contains('expanded')) toggleExpand();
   const cd = $('countdownOverlay');
   cd.classList.remove('hidden');
   for (const n of ['3', '2', '1']) {
-    cd.textContent = n; chime(660, 70);
-    await new Promise((r) => setTimeout(r, 750));
+    if (!running) break;
+    cd.textContent = n; chime(660, 60);
+    await new Promise((r) => setTimeout(r, 800));
   }
   cd.classList.add('hidden');
-  beginDrill();
+  countingDown = false;
+  if (running && !recording) beginDrill();
 }
 
 // ---- Tracker & Camera ----
@@ -303,13 +309,14 @@ function updateLockBadge() {
     el.textContent = 'Ball Locked ✅';
     el.style.borderColor = `hsl(${tracker.color.target.h}, 85%, 55%)`;
   } else {
-    el.textContent = tracker.dfine ? 'AI Searching… (or tap ball)' : 'Tap ball to lock';
+    el.textContent = tracker.dfine ? 'AI Searching… (or tap ball)' : 'Tap ball or start dribbling';
     el.style.borderColor = '';
   }
 }
 
 $('videoFile').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
+  e.target.value = '';
   if (!file) return;
   showScreen('play');
   stopAll();
@@ -440,7 +447,7 @@ $('btnFlip').addEventListener('click', flipCam);
 $('btnStageFlip').addEventListener('click', flipCam);
 $('btnStageDemo').addEventListener('click', openDemo);
 $('btnStagePause').addEventListener('click', togglePause);
-const toggleRec = () => (recording ? finishDrill() : beginDrill());
+const toggleRec = () => (recording ? finishDrill() : startWithCountdown());
 $('btnRecord').addEventListener('click', toggleRec);
 $('btnStageRecord').addEventListener('click', toggleRec);
 
@@ -459,8 +466,8 @@ function onFrame() {
         const hit = targetGame.checkHit(ball, tRel, analyzer.body, analyzer.aspect);
         if (hit) {
           $('hudTargetScore').textContent = hit.score;
-          chime(hit.repCompleted ? 1175 : 880, 80);
-          if (hit.nextVoice) speak(hit.nextVoice, $('voiceOn').checked, 0);
+          if (hit.repCompleted) chime(1046, 45);
+          if (hit.nextVoice) speak(hit.nextVoice, $('voiceOn').checked, 9000);
           updateTargetBanner();
         }
       }
@@ -468,14 +475,14 @@ function onFrame() {
         const rc = reactionEngine.update(tRel);
         if (rc.changed) {
           $('reactionBanner').textContent = `${rc.cue.icon} ${rc.cue.label}`;
-          speak(rc.cue.voice, $('voiceOn').checked, 2500);
+          speak(rc.cue.voice, $('voiceOn').checked, 13000);
         }
       }
       if (recording && $('defenderOn').checked) {
         const df = defenderEngine.check(ball, tRel, analyzer.body);
         if (df.stolen) {
-          chime(260, 140);
-          speak('Too high! Keep it low!', $('voiceOn').checked, 3500);
+          chime(260, 100);
+          speak('Stay low!', $('voiceOn').checked, 12000);
         }
       }
       if (recording && rhythmBeat.bpm > 0) {
@@ -491,8 +498,8 @@ function onFrame() {
       }
       if (recording && $('voiceOn').checked && events.some((ev) => ev.type === 'bounce')) {
         const lastD = analyzer.dribbles[analyzer.dribbles.length - 1];
-        if (lastD?.heightRatio > 1.2) speak('Lower!', true, 5000);
-        else if (lastD?.knee > 168) speak('Bend your knees!', true, 7000);
+        if (lastD?.heightRatio > 1.3) speak('Lower!', true, 12000);
+        else if (lastD?.knee > 170) speak('Bend your knees!', true, 14000);
       }
       if (recording) {
         recordedFrames.push({
@@ -663,7 +670,7 @@ function renderResults(s, prevBest = null) {
     : 'First run!';
   $('resultsBody').innerHTML = `
     <div class="hero-banner">
-      <div><strong>${s.playerName}</strong> · ${dInfo.icon} ${dInfo.name} (${BALL_SIZES[s.ballSize]?.label.split(' ')[0] || 'Size 5'})<div class="muted">${pbTxt}</div></div>
+      <div><strong>${s.playerName}</strong> · ${dInfo.icon} ${dInfo.name} (Size ${s.ballSize || 5})<div class="muted">${pbTxt}</div></div>
       <div style="font-size:1.5rem;font-weight:800">${sum.dribbles} 🏀</div>
     </div>
     <div class="stat-grid">
