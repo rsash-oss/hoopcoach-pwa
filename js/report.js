@@ -69,13 +69,13 @@ export function buildPlayerReport(sessions, age = 10) {
     if (p.score < 75) {
       if (p.key === 'balance') {
         weak.push(`${weakHand[0].toUpperCase() + weakHand.slice(1)} hand gets fewer reps (${Math.min(totalL, totalR)} vs ${Math.max(totalL, totalR)}).`);
-        recs.push({ drillId: weakHand, reason: `Build up your ${weakHand} hand power` });
+        recs.push({ drillId: 'pounds', reason: `Build up your ${weakHand} hand power` });
       } else if (p.key === 'stance') {
         weak.push('Standing a bit too tall during drills.');
         recs.push({ drillId: 'in_out', reason: 'Forces you to drop your hips low' });
       } else if (p.key === 'control') {
         weak.push('Dribble bounces a little high near/above the waist.');
-        recs.push({ drillId: 'v_right', reason: 'Tightens low ball control' });
+        recs.push({ drillId: 'v_dribble', reason: 'Tightens low ball control' });
       } else if (p.key === 'speed') {
         weak.push('Hand speed has room to get quicker.');
         recs.push({ drillId: 'speed', reason: '20s max-speed sprint builds fast hands' });

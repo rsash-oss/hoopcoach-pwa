@@ -3,9 +3,11 @@
 
 const DRILL_TO_VIDEO = {
   free: './assets/demos/vid_crossover.mp4',
+  pounds: './assets/demos/vid_pound.mp4',
   right: './assets/demos/vid_pound.mp4',
   left: './assets/demos/vid_pound.mp4',
   speed: './assets/demos/vid_pound.mp4',
+  v_dribble: './assets/demos/vid_v_dribble.mp4',
   v_right: './assets/demos/vid_v_dribble.mp4',
   v_left: './assets/demos/vid_v_dribble.mp4',
   in_out: './assets/demos/vid_in_out.mp4',
@@ -23,7 +25,7 @@ export class DemoViewer {
   }
 
   start(drillId) {
-    const src = DRILL_TO_VIDEO[drillId] || DRILL_TO_VIDEO.pound;
+    const src = DRILL_TO_VIDEO[drillId] || DRILL_TO_VIDEO.pounds;
     if (!this.videoEl.src.endsWith(src.replace('./', '/'))) {
       this.videoEl.src = src;
     }

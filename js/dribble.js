@@ -244,7 +244,7 @@ export class DribbleAnalyzer {
     return d;
   }
 
-  summarize(durationMs, targetScore = null) {
+  summarize(durationMs, targetStats = null) {
     const ds = this.dribbles;
     const dur = durationMs ?? (this.lastT != null ? this.lastT - this.firstT : 0);
     const by = (h) => ds.filter((d) => d.hand === h);
@@ -294,6 +294,9 @@ export class DribbleAnalyzer {
       if (ds[i].move === 'crossover' && ds[i - 1].move === 'v_dribble') inoutCrossCombos++;
     }
 
+    const isObj = targetStats && typeof targetStats === 'object';
+    const targetScore = isObj ? targetStats.score : targetStats;
+
     return {
       durationSec: +(dur / 1000).toFixed(1),
       dribbles: ds.length,
@@ -317,6 +320,7 @@ export class DribbleAnalyzer {
       poseCoverage: this.frames ? Math.round((100 * this.poseFrames) / this.frames) : 0,
       frames: this.frames,
       targetScore,
+      targetStats: isObj ? targetStats : null,
     };
   }
 }

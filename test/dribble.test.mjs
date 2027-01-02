@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { DribbleAnalyzer, LM } from '../js/dribble.js';
 import { buildFeedback } from '../js/feedback.js';
+import { TargetGame } from '../js/targetGame.js';
 
 function makePose({ kneeAngleStraight = false, hipY = 0.55, ankleY = 0.85, handX = 0.42 } = {}) {
   const lm = Array(33).fill(null);
@@ -66,6 +67,40 @@ function makePose({ kneeAngleStraight = false, hipY = 0.55, ankleY = 0.85, handX
   const s = a.summarize(1000);
   const fb = buildFeedback(s, 'free');
   assert.ok(fb.some((f) => f.level === 'warn'));
+}
+
+// 4. Guided Crossover Start -> Bounce -> Catch + speed tracking
+{
+  const tg = new TargetGame();
+  tg.reset('crossover', 'R');
+  const t0 = tg.currentTarget();
+  assert.equal(t0.role, 'start');
+  assert.equal(t0.lbl, 'START R');
+  const h1 = tg.checkHit({ x: t0.x, y: t0.y, r: 0.05 }, 100);
+  assert.ok(h1 && !h1.repCompleted);
+
+  const t1 = tg.currentTarget();
+  assert.equal(t1.role, 'bounce');
+  assert.equal(t1.lbl, 'BOUNCE');
+  const h2 = tg.checkHit({ x: t1.x, y: t1.y, r: 0.05 }, 300);
+  assert.ok(h2 && !h2.repCompleted);
+
+  const t2 = tg.currentTarget();
+  assert.equal(t2.role, 'end');
+  assert.equal(t2.lbl, 'CATCH L');
+  const h3 = tg.checkHit({ x: t2.x, y: t2.y, r: 0.05 }, 500);
+  assert.ok(h3 && h3.repCompleted);
+  assert.equal(h3.lastRepMs, 400);
+  assert.ok(h3.lastSpeedMps > 0);
+  assert.equal(tg.getStats().reps, 1);
+}
+
+// 5. In-and-Out L mirrors to left side
+{
+  const tg = new TargetGame();
+  tg.reset('in_out', 'L');
+  const cur = tg.currentTarget();
+  assert.ok(cur.x > 0.6, `Expected left-side x > 0.6 for Left In-and-Out, got ${cur.x}`);
 }
 
 console.log('All dribble & feedback unit tests passed!');

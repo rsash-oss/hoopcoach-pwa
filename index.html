@@ -17,7 +17,7 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="HoopCoach" class="logo" />
       <div>
-        <h1>HoopCoach <span class="badge">v1.5</span></h1>
+        <h1>HoopCoach <span class="badge">v1.6</span></h1>
         <div id="activePlayerPill" class="sub-pill">No player selected</div>
       </div>
     </div>
@@ -65,6 +65,11 @@
       <div class="setup-bar">
         <span>📏 Prop phone <b>6–8 ft</b> away · Head to shoes · Tap ball once</span>
         <div class="setup-right">
+          <select id="handSelect" class="hidden" aria-label="Hand">
+            <option value="R" selected>Right Hand</option>
+            <option value="L">Left Hand</option>
+          </select>
+          <label id="guideToggleWrap" class="guide-toggle hidden"><input id="guidedOn" type="checkbox" checked /><span>Guided</span></label>
           <button id="btnDemo" class="btn small" type="button">🎬 Watch Demo</button>
           <select id="duration" aria-label="Time">
             <option value="20">20s</option>

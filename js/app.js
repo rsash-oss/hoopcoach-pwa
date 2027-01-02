@@ -160,14 +160,22 @@ function renderDrillCards() {
   `).join('');
   document.querySelectorAll('.drill-card').forEach((c) => c.addEventListener('click', () => selectDrill(c.dataset.drill)));
 }
+const isGuidedActive = () => {
+  const d = getDrill(selectedDrill);
+  return d.id === 'targets' || (!!d.hasGuide && $('guidedOn').checked);
+};
+
 function selectDrill(id) {
-  selectedDrill = id;
-  document.querySelectorAll('.drill-card').forEach((x) => x.classList.toggle('active', x.dataset.drill === id));
   const d = getDrill(id);
+  selectedDrill = d.id;
+  document.querySelectorAll('.drill-card').forEach((x) => x.classList.toggle('active', x.dataset.drill === d.id));
+  $('handSelect').classList.toggle('hidden', !d.hasHand);
+  $('guideToggleWrap').classList.toggle('hidden', !d.hasGuide || d.id === 'targets');
   $('duration').value = String(d.defaultSec);
   $('hudTime').textContent = d.defaultSec ? `${d.defaultSec}s` : 'Free';
-  $('hudScoreBox').classList.toggle('hidden', id !== 'targets');
+  $('hudScoreBox').classList.toggle('hidden', !isGuidedActive());
 }
+$('guidedOn').addEventListener('change', () => $('hudScoreBox').classList.toggle('hidden', !isGuidedActive()));
 renderDrillCards();
 
 function showDemoTab(tab) {
@@ -322,9 +330,11 @@ overlay.addEventListener('click', (e) => {
 
 function updateTargetBanner() {
   const tb = $('targetBanner');
-  if (!recording || selectedDrill !== 'targets') { tb.classList.add('hidden'); return; }
-  const cur = targetGame.currentTarget();
-  tb.textContent = `${cur.roundName} · ${cur.step}/${cur.total}${targetGame.streak >= 3 ? ' · 🔥' + targetGame.streak + 'x' : ''}`;
+  if (!recording || !isGuidedActive()) { tb.classList.add('hidden'); return; }
+  const cur = targetGame.currentTarget(analyzer?.body);
+  const spd = targetGame.lastRepMs ? ` · ⚡ ${(targetGame.lastRepMs / 1000).toFixed(2)}s (${targetGame.lastSpeedMps} m/s)` : '';
+  const strk = targetGame.streak >= 3 ? ` · 🔥${targetGame.streak}x` : '';
+  tb.textContent = `${cur.roundName} · ${cur.step}/${cur.total}${spd}${strk}`;
   tb.classList.remove('hidden');
 }
 
@@ -333,7 +343,7 @@ function beginDrill() {
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   analyzer = new DribbleAnalyzer({ aspect: vw / vh, drill: selectedDrill, ballSize: activeProfile?.ballSize || 5 });
   recordedFrames = []; warnedTenSec = false; paused = false; pausedAccumMs = 0;
-  targetGame.reset();
+  targetGame.reset(selectedDrill, $('handSelect').value);
   $('hudTargetScore').textContent = '0';
   $('btnStagePause').textContent = '⏸ Pause';
 
@@ -341,7 +351,7 @@ function beginDrill() {
   setRecordButtons(true);
   updateTargetBanner();
   chime(880, 120);
-  speak(selectedDrill === 'targets' ? targetGame.currentRound().voice : 'Go!', $('voiceOn').checked, 0);
+  speak(isGuidedActive() ? targetGame.currentRound().voice : 'Go!', $('voiceOn').checked, 0);
 
   const limit = +$('duration').value * 1000;
   clearInterval(recTimer);
@@ -381,7 +391,7 @@ async function finishDrill() {
   chime(523, 180);
   const rawDur = performance.now() - recStart - pausedAccumMs;
   const dur = stream ? rawDur : (video.duration ? video.duration * 1000 : rawDur);
-  const summary = analyzer.summarize(dur, selectedDrill === 'targets' ? targetGame.score : null);
+  const summary = analyzer.summarize(dur, isGuidedActive() ? targetGame.getStats() : null);
   const past = await listSessions(activeProfile?.id || null).catch(() => []);
   const sameDrill = past.filter((x) => x.drill === analyzer.drill);
   const prevBest = sameDrill.length ? Math.max(...sameDrill.map((x) => x.summary.dribbles)) : null;
@@ -426,11 +436,11 @@ function onFrame() {
     if (!paused) {
       const events = analyzer.push({ t: tRel, ball, pose });
 
-      if (recording && selectedDrill === 'targets' && ball) {
-        const hit = targetGame.checkHit(ball, tRel);
+      if (recording && isGuidedActive() && ball) {
+        const hit = targetGame.checkHit(ball, tRel, analyzer.body, analyzer.aspect);
         if (hit) {
           $('hudTargetScore').textContent = hit.score;
-          chime(hit.changedRound ? 1175 : 880, 80);
+          chime(hit.repCompleted ? 1175 : 880, 80);
           if (hit.nextVoice) speak(hit.nextVoice, $('voiceOn').checked, 0);
           updateTargetBanner();
         }
@@ -472,19 +482,24 @@ function drawOverlay(ball, pose, src) {
       ctx.beginPath(); ctx.moveTo(0, analyzer.body.hipY * H); ctx.lineTo(W, analyzer.body.hipY * H); ctx.stroke(); ctx.setLineDash([]);
     }
   }
-  if (recording && selectedDrill === 'targets') {
-    const cur = targetGame.currentTarget(), nxt = targetGame.nextTarget();
+  if (recording && isGuidedActive()) {
+    const cur = targetGame.currentTarget(analyzer?.body), nxt = targetGame.nextTarget(analyzer?.body);
     // Dashed path guide to next target
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)'; ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)'; ctx.lineWidth = 3; ctx.setLineDash([7, 6]);
     ctx.beginPath(); ctx.moveTo(cur.x * W, cur.y * H); ctx.lineTo(nxt.x * W, nxt.y * H); ctx.stroke(); ctx.setLineDash([]);
     // Next target preview (dimmer)
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(nxt.x * W, nxt.y * H, nxt.r * W * 0.78, 0, Math.PI * 2); ctx.stroke();
-    // Active target (bright pulsing green)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(nxt.x * W, nxt.y * H, nxt.r * W * 0.76, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.75)'; ctx.font = `600 ${Math.max(11, Math.round(W / 38))}px system-ui`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(nxt.lbl, nxt.x * W, nxt.y * H);
+    // Active target (role-colored pulsing ring)
     const pulse = 1 + 0.08 * Math.sin(performance.now() / 140);
-    ctx.strokeStyle = '#22c55e'; ctx.fillStyle = 'rgba(34, 197, 94, 0.30)'; ctx.lineWidth = 4;
+    const col = cur.role === 'bounce' ? '#facc15' : cur.role === 'end' ? '#34d399' : '#22c55e';
+    const fill = cur.role === 'bounce' ? 'rgba(250, 204, 21, 0.28)' : 'rgba(34, 197, 94, 0.30)';
+    ctx.strokeStyle = col; ctx.fillStyle = fill; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.arc(cur.x * W, cur.y * H, cur.r * W * pulse, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.max(14, Math.round(W / 24))}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.max(13, Math.round(W / 28))}px system-ui`;
     ctx.fillText(cur.lbl, cur.x * W, cur.y * H);
   }
   if (ball) {

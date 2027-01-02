@@ -72,8 +72,18 @@ export function buildFeedback(s, drill = 'free', age = 10, prevBest = null) {
   if ((drill === 'left' || drill === 'v_left') && R.count > L.count * 0.25)
     out.push({ level: 'tip', title: 'Right hand snuck in!', detail: `Try keeping all bounces on your left hand (${L.count} left / ${R.count} right).` });
 
-  if ((drill === 'v_right' || drill === 'v_left' || drill === 'in_out') && (s.moves?.v_dribble || 0) < 3) {
+  if ((drill === 'v_right' || drill === 'v_left' || drill === 'v_dribble' || drill === 'in_out') && (s.moves?.v_dribble || 0) < 3) {
     out.push({ level: 'tip', title: 'Make the side-to-side fake wider!', detail: 'Push the ball further toward the middle of your body before pulling it back.' });
+  }
+  if (s.targetStats && s.targetStats.reps > 0) {
+    const ts = s.targetStats;
+    const bestSec = ts.bestRepMs ? `${(ts.bestRepMs / 1000).toFixed(2)}s` : '';
+    const spdTxt = ts.avgMoveMps ? ` (~${ts.avgMoveMps} m/s)` : '';
+    out.push({
+      level: 'good',
+      title: `Completed ${ts.reps} guided reps (${ts.score} targets)!`,
+      detail: `Fastest move: ${bestSec}${spdTxt}. Keep hitting Start → Bounce → Catch cleanly!`,
+    });
   }
   if (drill === 'two_cross') {
     const c = s.combos?.twoCross || 0;
